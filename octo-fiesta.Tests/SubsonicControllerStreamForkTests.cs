@@ -37,7 +37,7 @@ public class SubsonicControllerStreamForkTests
             .Setup(x => x.DownloadAndStreamAsync("deezer", "123", It.IsAny<CancellationToken>()))
             .ReturnsAsync(((Stream)new MemoryStream([1, 2, 3]), "song.mp3"));
 
-        var coverArtServiceMock = new Mock<IExternalCoverArtService>();
+        var coverArtServiceMock = new Mock<IBadgedCoverArtService>();
         var httpContext = new DefaultHttpContext
         {
             RequestServices = new ServiceCollection()

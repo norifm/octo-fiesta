@@ -11,6 +11,17 @@ public partial class SubsonicResponseBuilder
     public SubsonicResponseBuilder(IOptions<SubsonicSettings>? settings = null)
         => _showExternalProviderInSuffix = settings?.Value.ShowExternalProviderInSuffix ?? false;
 
+    /// <summary>The provider label in place of the suffix; bit rate 0 marks it as a label.</summary>
+    private (string suffix, string contentType, int bitRate) ForkLabelledFormat(Song song)
+        => (GetExternalSuffix(song), (song.ExpectedFormat ?? AudioFormat.Mp3_128).ContentType, 0);
+
+    /// <summary>What a labelled, not yet downloaded track really streams as.</summary>
+    private static (string container, string codec, int bitRate) ForkStreamFormat(Song song)
+    {
+        var format = song.ExpectedFormat ?? AudioFormat.Mp3_128;
+        return (format.Suffix, format.Codec, format.BitRate);
+    }
+
     private string GetExternalSuffix(Song song)
     {
         var origin = Enum.TryParse<MusicService>(song.ExternalProvider, true, out var service)

@@ -5,7 +5,7 @@ using octo_fiesta.Services.Local;
 
 namespace octo_fiesta.Services.Subsonic;
 
-public interface IExternalCoverArtService
+public interface IBadgedCoverArtService
 {
     Task<CoverArtPayload?> ResolveAsync(
         string id,
@@ -16,7 +16,7 @@ public interface IExternalCoverArtService
     Task MarkAlbumDownloadStartedAsync(string provider, string externalId);
 }
 
-public sealed class ExternalCoverArtService : IExternalCoverArtService
+public sealed class BadgedCoverArtService : IBadgedCoverArtService
 {
     public const string HttpClientName = "cover-art";
 
@@ -27,9 +27,9 @@ public sealed class ExternalCoverArtService : IExternalCoverArtService
     private readonly ExternalCoverSettings _settings;
     private readonly IMusicMetadataService _metadataService;
     private readonly ILocalLibraryService _localLibraryService;
-    private readonly ILogger<ExternalCoverArtService> _logger;
+    private readonly ILogger<BadgedCoverArtService> _logger;
 
-    public ExternalCoverArtService(
+    public BadgedCoverArtService(
         IHttpClientFactory httpClientFactory,
         ICoverArtTransformer coverArtTransformer,
         ICoverArtCache coverArtCache,
@@ -37,7 +37,7 @@ public sealed class ExternalCoverArtService : IExternalCoverArtService
         IOptions<ExternalCoverSettings> settings,
         IMusicMetadataService metadataService,
         ILocalLibraryService localLibraryService,
-        ILogger<ExternalCoverArtService> logger)
+        ILogger<BadgedCoverArtService> logger)
     {
         _httpClientFactory = httpClientFactory;
         _coverArtTransformer = coverArtTransformer;

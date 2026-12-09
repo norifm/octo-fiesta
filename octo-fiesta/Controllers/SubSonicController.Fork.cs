@@ -149,10 +149,10 @@ public partial class SubsonicController
     }
 
     /// <summary>
-    /// Cover art through <see cref="IExternalCoverArtService"/>: local covers are relayed to the Subsonic
+    /// Cover art through <see cref="IBadgedCoverArtService"/>: local covers are relayed to the Subsonic
     /// server, external and playlist covers are resolved (and resized to the requested size) by the service.
     /// </summary>
-    private async Task<IActionResult> ForkGetCoverArtAsync(IExternalCoverArtService externalCoverArtService, string id, Dictionary<string, string> parameters)
+    private async Task<IActionResult> ForkGetCoverArtAsync(IBadgedCoverArtService externalCoverArtService, string id, Dictionary<string, string> parameters)
     {
         // Local (Subsonic) covers: relay through to upstream Subsonic (Navidrome).
         var isPlaylist = PlaylistIdHelper.IsExternalPlaylist(id);

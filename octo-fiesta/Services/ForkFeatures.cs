@@ -15,7 +15,7 @@ public static class ForkFeatures
 
         services.AddMemoryCache(options => options.SizeLimit = 512);
 
-        services.AddHttpClient(ExternalCoverArtService.HttpClientName, client =>
+        services.AddHttpClient(BadgedCoverArtService.HttpClientName, client =>
             {
                 client.Timeout = TimeSpan.FromSeconds(15);
                 client.DefaultRequestVersion = HttpVersion.Version20;
@@ -37,7 +37,7 @@ public static class ForkFeatures
         services.AddSingleton<ICoverArtTransformer, CoverArtTransformer>();
         services.AddSingleton<ICoverArtCache, CoverArtCache>();
         services.AddSingleton<IExternalAlbumAvailabilityService, ExternalAlbumAvailabilityService>();
-        services.AddSingleton<IExternalCoverArtService, ExternalCoverArtService>();
+        services.AddSingleton<IBadgedCoverArtService, BadgedCoverArtService>();
         services.AddSingleton<INavidromeUploadService, NavidromeUploadService>();
         Remote.RemoteFeature.AddNoriRemote(services);
 

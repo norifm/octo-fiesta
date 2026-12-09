@@ -32,9 +32,9 @@ public abstract partial class BaseDownloadService
     /// path (then Navidrome) before hitting the network. Registers and completes <paramref name="info"/>
     /// when a file is found, or returns it as the bitrate-upgrade candidate when upgrades are allowed.
     /// </summary>
-    private async Task<string?> ForkProbeUnmappedAsync(string externalProvider, string externalId, DownloadInfo info)
+    private async Task<string?> ForkProbeUnmappedAsync(string externalProvider, string externalId, Song? metadata, DownloadInfo info)
     {
-        var probeSong = await GetSongMetadataForTrackAsync(externalProvider, externalId);
+        var probeSong = metadata ?? await GetSongMetadataForTrackAsync(externalProvider, externalId);
         var existingPath = ProbeForExistingFile(
             PathHelper.BuildTrackPath(DownloadPath, probeSong, ".flac", SubsonicSettings.FolderTemplate, null));
         string? existingSubsonicId = null;
@@ -86,7 +86,8 @@ public abstract partial class BaseDownloadService
     /// Returns the local path and, for uploads, the Navidrome song id.
     /// </summary>
     private async Task<(string LocalPath, string? NavidromeUploadId)> ForkSaveDownloadAsync(DownloadResult downloadResult,
-        Song song, bool isCache, DownloadInfo info, string? bitrateCandidate, CancellationToken cancellationToken)
+        Song song, bool isCache, DownloadInfo info, string? bitrateCandidate, Action<ProgressiveDownload>? onReadable,
+        CancellationToken cancellationToken)
     {
         if (downloadResult.LibraryPath != null)
         {
@@ -106,7 +107,7 @@ public abstract partial class BaseDownloadService
         {
             if (!useUploadApi)
             {
-                return (await ForkSaveDownloadStreamToFileAsync(downloadResult, song, isCache, cancellationToken, bitrateCandidate), null);
+                return (await ForkSaveDownloadStreamToFileAsync(downloadResult, song, isCache, cancellationToken, bitrateCandidate, onReadable), null);
             }
 
             var uploaded = await UploadDownloadStreamToNavidromeAsync(
@@ -143,7 +144,7 @@ public abstract partial class BaseDownloadService
     /// instead when it is as good (see <see cref="DownloadFileStore"/>).
     /// </summary>
     private async Task<string> ForkSaveDownloadStreamToFileAsync(DownloadResult result, Song song, bool toCache,
-        CancellationToken cancellationToken, string? bitrateCandidate = null)
+        CancellationToken cancellationToken, string? bitrateCandidate = null, Action<ProgressiveDownload>? onReadable = null)
     {
         var basePath = toCache ? CachePath : DownloadPath;
         var outputPath = PathHelper.BuildTrackPath(basePath, song, result.Extension, SubsonicSettings.FolderTemplate, result.DownloadedQuality);
@@ -156,7 +157,7 @@ public abstract partial class BaseDownloadService
                 try
                 {
                     await using (var outputFile = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                        await CopyWithProgressAsync(result.DownloadStream, outputFile, song.Title, cancellationToken);
+                        await ForkCopyDownloadAsync(result, song, outputPath, outputFile, onReadable, cancellationToken);
                     written = CorrectExtensionIfNeeded(stage);
                     await WriteMetadataAsync(written, song, cancellationToken);
                     PatchMp4DurationIfNeeded(written, result);
@@ -180,6 +181,25 @@ public abstract partial class BaseDownloadService
                 _ = Task.Run(() => sidecarService.TryWriteSidecarAsync(saved.Path, song, CancellationToken.None));
         }
         return saved.Path;
+    }
+
+    /// <summary>
+    /// Copies the provider stream into <paramref name="outputFile"/>, streamed to listeners while it
+    /// downloads when the provider announced its size (as upstream's SaveDownloadStreamToFileAsync).
+    /// </summary>
+    private async Task ForkCopyDownloadAsync(DownloadResult result, Song song, string outputPath, Stream outputFile,
+        Action<ProgressiveDownload>? onReadable, CancellationToken cancellationToken)
+    {
+        if (onReadable == null || result.ContentLength is not > 0 || result.Mp4DurationSeconds != null)
+        {
+            await CopyWithProgressAsync(result.DownloadStream, outputFile, song.Title, cancellationToken);
+            return;
+        }
+
+        var progressive = await DownloadProgressivelyAsync(result, song, outputPath, onReadable, cancellationToken);
+        await using var part = new FileStream(progressive.PartPath, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, bufferSize: 81920, useAsync: true);
+        await part.CopyToAsync(outputFile, cancellationToken);
     }
 
     /// <summary>
