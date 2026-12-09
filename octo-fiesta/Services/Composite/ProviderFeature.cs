@@ -53,6 +53,11 @@ public static class ProviderFeature
         var requested = SubsonicSettings.ParseMusicServices(
             configuration["Subsonic:MusicServices"] ?? configuration["Subsonic:MusicService"], out var unknown);
         if (unknown.Count > 0) throw new InvalidOperationException($"Unknown MUSIC_SERVICE entries: {string.Join(", ", unknown)}");
+        if (requested is [MusicService.AppleMusic])
+        {
+            AppleMusicRegistration.AddAppleMusicAsPrimary(services, configuration.GetValue("Subsonic:EnableExternalPlaylists", true));
+            return true;
+        }
         if (requested.Count == 1 && requested[0] != MusicService.GDStudio) return false;
 
         var warnings = new List<string>();

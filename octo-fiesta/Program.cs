@@ -1,6 +1,5 @@
 using octo_fiesta.Models.Settings;
 using octo_fiesta.Services;
-using octo_fiesta.Services.AppleMusic;
 using octo_fiesta.Services.Deezer;
 using octo_fiesta.Services.Qobuz;
 using octo_fiesta.Services.SquidWTF;
@@ -50,8 +49,6 @@ builder.Services.Configure<YandexSettings>(
     builder.Configuration.GetSection("Yandex"));
 builder.Services.Configure<LyricsSettings>(
     builder.Configuration.GetSection("Lyrics"));
-builder.Services.Configure<AppleMusicSettings>(
-    builder.Configuration.GetSection("AppleMusic"));
 
 DownloadPathResolver.EnsureRootsExist(builder.Configuration);
 
@@ -138,10 +135,6 @@ else if (musicService == MusicService.Tidal)
     builder.Services.AddSingleton<IMusicMetadataService, TidalMetadataService>();
     builder.Services.AddSingleton<IDownloadService, TidalDownloadService>();
 }
-else if (musicService == MusicService.AppleMusic)
-{
-    AppleMusicRegistration.AddAppleMusicAsPrimary(builder.Services, enableExternalPlaylists);
-}
 else if (musicService == MusicService.Yandex)
 {
     if (enableExternalPlaylists)
@@ -170,12 +163,7 @@ else
 // Read by the Deezer services and validator, whichever role Deezer has
 builder.Services.AddSingleton<DeezerAccount>();
 
-// Apple Music through alacarte next to the primary provider, when configured
-if (!composedProviders && musicService != MusicService.AppleMusic && AppleMusicRegistration.IsConfigured(builder.Configuration))
-{
-    AppleMusicRegistration.AddAppleMusicAlongside(builder.Services, enableExternalPlaylists);
-}
-
+if (!composedProviders) octo_fiesta.Services.AppleMusic.AppleMusicRegistration.AddAlongsideIfConfigured(builder.Services, builder.Configuration, enableExternalPlaylists); // fork
 // Startup validation - register validators
 builder.Services.AddSingleton<IStartupValidator, SubsonicStartupValidator>();
 builder.Services.AddSingleton<IStartupValidator, DeezerStartupValidator>();

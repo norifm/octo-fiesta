@@ -19,7 +19,6 @@ public class ProviderFeatureTests
     [InlineData("Deezer")]
     [InlineData("Qobuz")]
     [InlineData("Tidal")]
-    [InlineData("AppleMusic")]
     public void ExistingSingleProvider_UsesLegacyRegistration(string provider)
     {
         var config = Config(("Subsonic:MusicService", provider));
@@ -27,6 +26,17 @@ public class ProviderFeatureTests
         var settings = config.GetSection("Subsonic").Get<SubsonicSettings>()!;
         Assert.Equal(provider, settings.MusicService.ToString());
         Assert.False(ProviderFeature.TryRegister(new ServiceCollection(), config));
+    }
+
+    [Fact]
+    public void AppleMusicAlone_IsTheOnlyProvider()
+    {
+        var services = new ServiceCollection();
+
+        Assert.True(ProviderFeature.TryRegister(services, Config(("Subsonic:MusicService", "AppleMusic"))));
+
+        Assert.Equal(typeof(octo_fiesta.Services.AppleMusic.AppleMusicMetadataService),
+            services.Last(d => d.ServiceType == typeof(octo_fiesta.Services.IMusicMetadataService)).ImplementationType);
     }
 
     [Theory]

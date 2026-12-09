@@ -33,7 +33,7 @@ public partial interface ILocalLibraryService
     /// Gets the full mapping for an external song (includes quality info)
     /// </summary>
     Task<LocalSongMapping?> GetMappingForExternalSongAsync(string externalProvider, string externalId);
-
+    
     /// <summary>
     /// Gets the mapping between external ID and local ID
     /// </summary>

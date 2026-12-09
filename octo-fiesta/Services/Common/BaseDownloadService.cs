@@ -527,17 +527,13 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
     /// <paramref name="Mp4DurationSeconds"/>, when set for an MP4/M4A file, is written into the moov
     /// duration fields after download — fragmented MP4 (Tidal HI_RES FLAC-in-MP4) otherwise reports 0:00.
     /// </summary>
-    /// <param name="LibraryPath">Set when the provider already placed the file in the library
-    /// itself (e.g. alacarte); the stream is then ignored and the file is used where it is.</param>
-    public record DownloadResult(Stream DownloadStream, string Extension, string? DownloadedQuality, double? Mp4DurationSeconds = null, string? LibraryPath = null)
+    public partial record DownloadResult(Stream DownloadStream, string Extension, string? DownloadedQuality, double? Mp4DurationSeconds = null)
     {
         /// <summary>
         /// Exact size of <see cref="DownloadStream"/> when the provider announces it. Set only when
         /// the stream yields exactly that many bytes; it lets playback start before the download ends.
         /// </summary>
         public long? ContentLength { get; init; }
-
-        public string? StoredQuality { get; set; } = DownloadedQuality;
     }
 
     /// <summary>

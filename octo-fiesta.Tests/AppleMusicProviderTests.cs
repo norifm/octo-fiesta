@@ -255,6 +255,6 @@ public class AppleMusicProviderTests : IDisposable
         protected override string? GetTargetQuality() => null;
 
         protected override Task<DownloadResult> DownloadTrackAsync(string trackId, Song song, CancellationToken cancellationToken) =>
-            Task.FromResult(new DownloadResult(Stream.Null, ".flac", "FLAC", LibraryPath: LibraryFile));
+            Task.FromResult(new DownloadResult(Stream.Null, ".flac", "FLAC") { LibraryPath = LibraryFile });
     }
 }

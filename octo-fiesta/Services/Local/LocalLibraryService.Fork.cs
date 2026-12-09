@@ -6,37 +6,24 @@ namespace octo_fiesta.Services.Local;
 
 public partial class LocalLibraryService
 {
-    public Task RegisterDownloadedSongAsync(Song song, string localPath, string? downloadedQuality = null)
-        => RegisterDownloadedSongAsync(song, localPath, downloadedQuality, localSubsonicId: null);
-
-    public async Task RegisterDownloadedSongAsync(
-        Song song,
-        string localPath,
-        string? downloadedQuality,
-        string? localSubsonicId)
+    /// <summary>
+    /// Registers a download the backing server already holds under <paramref name="localSubsonicId"/>
+    /// (the upload API ingests it, or a library match).
+    /// </summary>
+    public async Task RegisterDownloadedSongAsync(Song song, string localPath, string? downloadedQuality, string? localSubsonicId)
     {
-        if (song.ExternalProvider == null || song.ExternalId == null) return;
+        await RegisterDownloadedSongAsync(song, localPath, downloadedQuality);
+        if (localSubsonicId == null || song.ExternalProvider == null || song.ExternalId == null) return;
 
         var mappings = await LoadMappingsAsync();
-
         await _lock.WaitAsync();
         try
         {
-            var key = $"{song.ExternalProvider}:{song.ExternalId}";
-            mappings[key] = new LocalSongMapping
+            if (mappings.TryGetValue($"{song.ExternalProvider}:{song.ExternalId}", out var mapping))
             {
-                ExternalProvider = song.ExternalProvider,
-                ExternalId = song.ExternalId,
-                LocalPath = localPath,
-                LocalSubsonicId = localSubsonicId,
-                Title = song.Title,
-                Artist = song.Artist,
-                Album = song.Album,
-                DownloadedAt = DateTime.UtcNow,
-                DownloadedQuality = downloadedQuality
-            };
-
-            await SaveMappingsAsync(mappings);
+                mapping.LocalSubsonicId = localSubsonicId;
+                await SaveMappingsAsync(mappings);
+            }
         }
         finally
         {

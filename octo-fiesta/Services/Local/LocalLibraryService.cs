@@ -259,6 +259,38 @@ public partial class LocalLibraryService : ILocalLibraryService
         return null;
     }
 
+    public async Task RegisterDownloadedSongAsync(Song song, string localPath, string? downloadedQuality = null)
+    {
+        if (song.ExternalProvider == null || song.ExternalId == null) return;
+        
+        // Load mappings first (this acquires the lock internally if needed)
+        var mappings = await LoadMappingsAsync();
+        
+        await _lock.WaitAsync();
+        try
+        {
+            var key = $"{song.ExternalProvider}:{song.ExternalId}";
+            
+            mappings[key] = new LocalSongMapping
+            {
+                ExternalProvider = song.ExternalProvider,
+                ExternalId = song.ExternalId,
+                LocalPath = localPath,
+                Title = song.Title,
+                Artist = song.Artist,
+                Album = song.Album,
+                DownloadedAt = DateTime.UtcNow,
+                DownloadedQuality = downloadedQuality
+            };
+            
+            await SaveMappingsAsync(mappings);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+    
     public async Task<LocalSongMapping?> GetMappingForExternalSongAsync(string externalProvider, string externalId)
     {
         var mappings = await LoadMappingsAsync();

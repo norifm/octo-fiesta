@@ -39,6 +39,14 @@ public static class AppleMusicRegistration
     /// last so they are what single IMusicMetadataService/IDownloadService
     /// consumers receive.
     /// </summary>
+    public static void AddAlongsideIfConfigured(IServiceCollection services, IConfiguration configuration, bool enableExternalPlaylists)
+    {
+        if (IsConfigured(configuration))
+        {
+            AddAppleMusicAlongside(services, enableExternalPlaylists);
+        }
+    }
+
     public static void AddAppleMusicAlongside(IServiceCollection services, bool enableExternalPlaylists)
     {
         AddClient(services);

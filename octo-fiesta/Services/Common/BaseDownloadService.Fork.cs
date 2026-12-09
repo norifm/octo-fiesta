@@ -27,6 +27,24 @@ public abstract partial class BaseDownloadService
         }
     }
 
+    public partial record DownloadResult
+    {
+        /// <summary>
+        /// Set when the provider already placed the file in the library itself (e.g. alacarte);
+        /// the stream is then ignored and the file is used where it is.
+        /// </summary>
+        public string? LibraryPath { get; init; }
+
+        private System.Runtime.CompilerServices.StrongBox<string?>? _storedQuality;
+
+        /// <summary>The quality of the file kept: the download's, or the existing file's (possibly unknown) when that one stayed.</summary>
+        public string? StoredQuality
+        {
+            get => _storedQuality is { } stored ? stored.Value : DownloadedQuality;
+            set => _storedQuality = new(value);
+        }
+    }
+
     /// <summary>
     /// No mapping — the file may have been imported by another tool (e.g. alacarte). Probes the expected
     /// path (then Navidrome) before hitting the network. Registers and completes <paramref name="info"/>

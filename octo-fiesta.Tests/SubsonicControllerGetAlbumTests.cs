@@ -74,11 +74,7 @@ public partial class SubsonicControllerGetAlbumTests
     private static SubsonicController CreateController(
         Mock<IMusicMetadataService> metadataServiceMock,
         bool asXml,
-        string? navidromeJson = null,
-        ExternalAlbumMergeCache? mergeCache = null,
-        string albumId = "local-album-1",
-        string? songJson = null,
-        Action<Mock<ILocalLibraryService>>? configureLibrary = null)
+        string? navidromeJson = null)
     {
         var responseBuilder = new SubsonicResponseBuilder();
         var settings = Options.Create(new SubsonicSettings { Url = "http://localhost:4533" });
@@ -90,12 +86,10 @@ public partial class SubsonicControllerGetAlbumTests
                 "SendAsync",
                 ItExpr.IsAny<HttpRequestMessage>(),
                 ItExpr.IsAny<CancellationToken>())
-            .ReturnsAsync((HttpRequestMessage request, CancellationToken _) => new HttpResponseMessage(HttpStatusCode.OK)
+            .ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(
-                    songJson != null && request.RequestUri!.AbsolutePath.Contains("getSong")
-                        ? songJson
-                        : asXml ? NavidromeAlbumXml : navidromeJson ?? NavidromeAlbumJson,
+                    asXml ? NavidromeAlbumXml : navidromeJson ?? NavidromeAlbumJson,
                     System.Text.Encoding.UTF8,
                     asXml ? "application/xml" : "application/json")
             });
@@ -113,7 +107,6 @@ public partial class SubsonicControllerGetAlbumTests
         localLibraryServiceMock
             .Setup(x => x.ParseExternalId(It.IsAny<string>()))
             .Returns((false, null, null, null));
-        configureLibrary?.Invoke(localLibraryServiceMock);
 
         var controller = new SubsonicController(
             settings,
@@ -125,13 +118,12 @@ public partial class SubsonicControllerGetAlbumTests
             new SubsonicModelMapper(responseBuilder, new Mock<ILogger<SubsonicModelMapper>>().Object),
             proxyService,
             new Mock<IHostApplicationLifetime>().Object,
-            new Mock<ILogger<SubsonicController>>().Object,
-            albumMergeCache: mergeCache);
+            new Mock<ILogger<SubsonicController>>().Object);
 
         var httpContext = new DefaultHttpContext();
         httpContext.Request.QueryString = asXml
-            ? new QueryString($"?id={albumId}")
-            : new QueryString($"?id={albumId}&f=json");
+            ? new QueryString("?id=local-album-1")
+            : new QueryString("?id=local-album-1&f=json");
         controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
 
         return controller;

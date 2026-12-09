@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -64,7 +65,7 @@ public partial class SubsonicControllerGetAlbumTests
             Songs = new List<Song> { RemoteSong("Sexy Boy (Live)", 1) }
         });
 
-        var result = await CreateController(provider, asXml: false, navidromeJson: NavidromeMoonSafariJson).GetAlbum();
+        var result = await CreateForkController(provider, asXml: false, navidromeJson: NavidromeMoonSafariJson).GetAlbum();
 
         Assert.Equal(new[] { "Sexy Boy", "All I Need" }, GetMergedSongTitles(result));
         provider.Verify(x => x.GetAlbumAsync("deezer", "1"), Times.Never);
@@ -79,7 +80,7 @@ public partial class SubsonicControllerGetAlbumTests
             Songs = new List<Song> { RemoteSong("La femme d'argent", 1), RemoteSong("Sexy Boy", 2), RemoteSong("All I Need", 3) }
         });
 
-        var result = await CreateController(provider, asXml: false, navidromeJson: NavidromeMoonSafariJson).GetAlbum();
+        var result = await CreateForkController(provider, asXml: false, navidromeJson: NavidromeMoonSafariJson).GetAlbum();
 
         Assert.Equal(new[] { "La femme d'argent", "Sexy Boy", "All I Need" }, GetMergedSongTitles(result));
     }
@@ -93,7 +94,7 @@ public partial class SubsonicControllerGetAlbumTests
             Songs = new List<Song> { RemoteSong("Something Else", 1) }
         });
 
-        var result = await CreateController(provider, asXml: false, navidromeJson: NavidromeMoonSafariJson).GetAlbum();
+        var result = await CreateForkController(provider, asXml: false, navidromeJson: NavidromeMoonSafariJson).GetAlbum();
 
         Assert.Equal(new[] { "Sexy Boy", "All I Need" }, GetMergedSongTitles(result));
     }
@@ -109,8 +110,8 @@ public partial class SubsonicControllerGetAlbumTests
         var cache = new ExternalAlbumMergeCache(new Microsoft.Extensions.Caching.Memory.MemoryCache(
             new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions { SizeLimit = 16 }));
 
-        var first = await CreateController(provider, asXml: false, navidromeJson: NavidromeMoonSafariJson, mergeCache: cache).GetAlbum();
-        var second = await CreateController(provider, asXml: false, navidromeJson: NavidromeMoonSafariJson, mergeCache: cache).GetAlbum();
+        var first = await CreateForkController(provider, asXml: false, navidromeJson: NavidromeMoonSafariJson, mergeCache: cache).GetAlbum();
+        var second = await CreateForkController(provider, asXml: false, navidromeJson: NavidromeMoonSafariJson, mergeCache: cache).GetAlbum();
 
         Assert.Equal(new[] { "La femme d'argent", "Sexy Boy", "All I Need" }, GetMergedSongTitles(first));
         Assert.Equal(new[] { "La femme d'argent", "Sexy Boy", "All I Need" }, GetMergedSongTitles(second));
@@ -127,11 +128,11 @@ public partial class SubsonicControllerGetAlbumTests
         var cache = new ExternalAlbumMergeCache(new Microsoft.Extensions.Caching.Memory.MemoryCache(
             new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions { SizeLimit = 16 }));
 
-        var viewing = CreateController(provider, asXml: false, navidromeJson: NavidromeMoonSafariJson, mergeCache: cache).GetAlbum();
+        var viewing = CreateForkController(provider, asXml: false, navidromeJson: NavidromeMoonSafariJson, mergeCache: cache).GetAlbum();
         release.SetResult();
         await viewing;
         var started = DateTime.UtcNow;
-        await CreateController(provider, asXml: false, navidromeJson: NavidromeMoonSafariJson, mergeCache: cache).GetAlbum();
+        await CreateForkController(provider, asXml: false, navidromeJson: NavidromeMoonSafariJson, mergeCache: cache).GetAlbum();
 
         Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(1));
         provider.Verify(x => x.SearchAlbumsAsync("Air Moon Safari", It.IsAny<int>()), Times.Once);
@@ -167,7 +168,7 @@ public partial class SubsonicControllerGetAlbumTests
     [Fact]
     public async Task GetAlbum_WhenRemoteAlbumIsOwnedByNow_ServesTheLibraryAlbum()
     {
-        var controller = CreateController(
+        var controller = CreateForkController(
             RemoteKammthaarProvider(), asXml: false, albumId: "ext-deezer-album-7",
             songJson: LibrarySongJson("Kammthaar"), configureLibrary: RemoteAlbumLibrary("local-song-1"));
 
@@ -183,7 +184,7 @@ public partial class SubsonicControllerGetAlbumTests
     [Fact]
     public async Task GetAlbum_WhenNothingOfRemoteAlbumIsMapped_StaysRemote()
     {
-        var controller = CreateController(
+        var controller = CreateForkController(
             RemoteKammthaarProvider(), asXml: false, albumId: "ext-deezer-album-7",
             songJson: LibrarySongJson("Kammthaar"), configureLibrary: RemoteAlbumLibrary(null));
 
@@ -198,7 +199,7 @@ public partial class SubsonicControllerGetAlbumTests
     [Fact]
     public async Task GetAlbum_WhenMappedTrackLivesInAnotherAlbum_StaysRemote()
     {
-        var controller = CreateController(
+        var controller = CreateForkController(
             RemoteKammthaarProvider(), asXml: false, albumId: "ext-deezer-album-7",
             songJson: LibrarySongJson("Another Album"), configureLibrary: RemoteAlbumLibrary("local-song-1"));
 
@@ -207,5 +208,74 @@ public partial class SubsonicControllerGetAlbumTests
         var jsonResult = Assert.IsType<JsonResult>(result);
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(jsonResult.Value));
         Assert.StartsWith("ext-deezer-song", doc.RootElement.GetProperty("subsonic-response").GetProperty("album").GetProperty("song")[0].GetProperty("id").GetString());
+    }
+
+    private static SubsonicController CreateForkController(
+        Mock<IMusicMetadataService> metadataServiceMock,
+        bool asXml,
+        string? navidromeJson = null,
+        ExternalAlbumMergeCache? mergeCache = null,
+        string albumId = "local-album-1",
+        string? songJson = null,
+        Action<Mock<ILocalLibraryService>>? configureLibrary = null)
+    {
+        var responseBuilder = new SubsonicResponseBuilder();
+        var settings = Options.Create(new SubsonicSettings { Url = "http://localhost:4533" });
+
+        var mockHttpHandler = new Mock<HttpMessageHandler>();
+        mockHttpHandler
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync((HttpRequestMessage request, CancellationToken _) => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    songJson != null && request.RequestUri!.AbsolutePath.Contains("getSong")
+                        ? songJson
+                        : asXml ? NavidromeAlbumXml : navidromeJson ?? NavidromeAlbumJson,
+                    System.Text.Encoding.UTF8,
+                    asXml ? "application/xml" : "application/json")
+            });
+
+        var httpClient = new HttpClient(mockHttpHandler.Object);
+        var mockHttpClientFactory = new Mock<IHttpClientFactory>();
+        mockHttpClientFactory.Setup(x => x.CreateClient(It.IsAny<string>())).Returns(httpClient);
+
+        var proxyService = new SubsonicProxyService(
+            mockHttpClientFactory.Object,
+            settings,
+            new HttpContextAccessor { HttpContext = new DefaultHttpContext() });
+
+        var localLibraryServiceMock = new Mock<ILocalLibraryService>();
+        localLibraryServiceMock
+            .Setup(x => x.ParseExternalId(It.IsAny<string>()))
+            .Returns((false, null, null, null));
+        configureLibrary?.Invoke(localLibraryServiceMock);
+
+        var controller = new SubsonicController(
+            settings,
+            metadataServiceMock.Object,
+            localLibraryServiceMock.Object,
+            new Mock<IDownloadService>().Object,
+            new SubsonicRequestParser(),
+            responseBuilder,
+            new SubsonicModelMapper(responseBuilder, new Mock<ILogger<SubsonicModelMapper>>().Object),
+            proxyService,
+            new Mock<IHostApplicationLifetime>().Object,
+            new Mock<ILogger<SubsonicController>>().Object);
+
+        var httpContext = new DefaultHttpContext();
+        httpContext.Request.QueryString = asXml
+            ? new QueryString($"?id={albumId}")
+            : new QueryString($"?id={albumId}&f=json");
+        if (mergeCache != null)
+        {
+            httpContext.RequestServices = new ServiceCollection().AddSingleton(mergeCache).BuildServiceProvider();
+        }
+        controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
+
+        return controller;
     }
 }

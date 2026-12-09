@@ -56,7 +56,7 @@ public class AppleMusicDownloadService : BaseDownloadService
         }
         _logger.LogInformation("alacarte {Status} {Path}", result.Status, localPath);
         var extension = Path.GetExtension(localPath);
-        return new DownloadResult(Stream.Null, extension, QualityFromExtension(extension), LibraryPath: localPath);
+        return new DownloadResult(Stream.Null, extension, QualityFromExtension(extension)) { LibraryPath = localPath };
     }
 
     /// <summary>
