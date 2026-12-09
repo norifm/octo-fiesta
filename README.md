@@ -33,7 +33,7 @@ Provider lists, GDStudio, per-provider download folders, optional bitrate replac
 
 The fork also includes automated upstream synchronisation/build workflows, expanded regression coverage, and a `scripts/library_rename_to_qobuz.py` migration helper for existing libraries.
 
-The upstream sync workflow requires a repository secret named `SYNC_TOKEN`. The token needs write access to contents, pull requests, and workflows because sync commits may update files under `.github/workflows/`.
+How the fork stays in sync with upstream, and where its code hooks into upstream's, is in [FORK.md](FORK.md).
 
 ## Supported Music Providers
 
