@@ -293,7 +293,8 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
                 return;
             }
 
-            await DownloadSongInternalAsync(ProviderName, externalId, triggerAlbumDownload, cancellationToken: cancellationToken);
+            // The file being upgraded is in the library, so its replacement goes there too, even in Cache mode
+            await DownloadSongInternalAsync(ProviderName, externalId, triggerAlbumDownload, forcePermanent: true, cancellationToken);
 
             var upgraded = await LocalLibraryService.GetMappingForExternalSongAsync(ProviderName, externalId);
             upgradeUnavailable = upgraded != null && IsQualityUpgradeAvailable(upgraded.DownloadedQuality);
@@ -746,7 +747,14 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
             StartedAt = DateTime.UtcNow
         };
         
+<<<<<<< HEAD
         string? bitrateCandidate = null;
+=======
+        // The library file a quality upgrade replaces. It stays in place until the new one is
+        // written, so a library scan never sees the track gone without its replacement.
+        string? upgradedPath = null;
+
+>>>>>>> upstream/dev
         try
         {
             // Check if already downloaded (skip for cache mode as we want to check cache folder)
@@ -771,25 +779,9 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
                         return existingMapping.LocalPath;
                     }
 
-                    // Back up existing track for quality upgrade
                     Logger.LogInformation("Upgrading quality from {OldQuality} to {NewQuality} for: {Path}",
                         existingMapping.DownloadedQuality ?? "unknown", targetQuality, existingMapping.LocalPath);
-                    var backupPath = existingMapping.LocalPath + ".backup";
-                    try
-                    {
-                        IOFile.Move(existingMapping.LocalPath, backupPath);
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.LogWarning(ex, "Failed to create backup for quality upgrade, skipping upgrade");
-                        ourDownloadInfo.Status = DownloadStatus.Completed;
-                        ourDownloadInfo.CompletedAt = DateTime.UtcNow;
-                        ourDownloadInfo.LocalPath = existingMapping.LocalPath;
-                        return existingMapping.LocalPath;
-                    }
-
-                    // Store backup path to restore on failure
-                    ourDownloadInfo.BackupPath = backupPath;
+                    upgradedPath = existingMapping.LocalPath;
                 }
             }
             else
@@ -812,7 +804,7 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
             // in the Subsonic library (a different release, or moved there by an external
             // library manager). Reuse that file instead of downloading a duplicate.
             // Skipped in cache mode and during a quality upgrade (which re-downloads on purpose).
-            if (!isCache && ourDownloadInfo.BackupPath == null)
+            if (!isCache && upgradedPath == null)
             {
                 var ownedPath = await LocalLibraryService.GetOwnedLibraryPathAsync(externalProvider, externalId);
                 if (!string.IsNullOrEmpty(ownedPath) && IOFile.Exists(ownedPath) && !ForkTakeBitrateCandidate(ownedPath, ref bitrateCandidate))
@@ -827,8 +819,17 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
 
             Song song = request.Metadata ?? await GetSongMetadataForTrackAsync(externalProvider, externalId);
             var downloadResult = await DownloadTrackAsync(externalId, song, cancellationToken);
+<<<<<<< HEAD
             var (localPath, navidromeUploadId) = await ForkSaveDownloadAsync(downloadResult, song, isCache, ourDownloadInfo, bitrateCandidate,
                 SubsonicSettings.StreamWhileDownloading ? download.SetReadable : null, cancellationToken);
+=======
+            string localPath;
+            await using (downloadResult.DownloadStream)
+            {
+                localPath = await SaveDownloadStreamToFileAsync(downloadResult, song, isCache, cancellationToken,
+                    SubsonicSettings.StreamWhileDownloading ? download.SetReadable : null, upgradedPath);
+            }
+>>>>>>> upstream/dev
             song.LocalPath = localPath;
 
             ourDownloadInfo.Status = DownloadStatus.Completed;
@@ -900,20 +901,6 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
             ourDownloadInfo.Status = DownloadStatus.Failed;
             ourDownloadInfo.ErrorMessage = ex.Message;
 
-            // Restore backup if quality upgrade failed
-            if (!string.IsNullOrEmpty(ourDownloadInfo.BackupPath) && IOFile.Exists(ourDownloadInfo.BackupPath))
-            {
-                try
-                {
-                    var originalPath = ourDownloadInfo.BackupPath.Replace(".backup", "");
-                    IOFile.Move(ourDownloadInfo.BackupPath, originalPath);
-                    Logger.LogInformation("Restored backup after failed quality upgrade: {Path}", originalPath);
-                }
-                catch (Exception restoreEx)
-                {
-                    Logger.LogError(restoreEx, "Failed to restore backup file: {BackupPath}", ourDownloadInfo.BackupPath);
-                }
-            }
             if (ex is OperationCanceledException)
             {
                 Logger.LogInformation("Download canceled for {SongId}: {Message}", songId, ex.Message);
@@ -923,24 +910,6 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
                 Logger.LogError(ex, "Download failed for {SongId}", songId);
             }
             throw;
-        }
-        finally
-        {
-            // Clean up backup file on success
-            if (ourDownloadInfo.Status == DownloadStatus.Completed &&
-                !string.IsNullOrEmpty(ourDownloadInfo.BackupPath) &&
-                IOFile.Exists(ourDownloadInfo.BackupPath))
-            {
-                try
-                {
-                    IOFile.Delete(ourDownloadInfo.BackupPath);
-                    Logger.LogInformation("Deleted backup after successful quality upgrade");
-                }
-                catch (Exception deleteEx)
-                {
-                    Logger.LogWarning(deleteEx, "Failed to delete backup file: {BackupPath}", ourDownloadInfo.BackupPath);
-                }
-            }
         }
     }
 
@@ -1002,7 +971,8 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
     /// <param name="song">Song metadata to interpolate into storage template.</param>
     /// <returns></returns>
     /// <param name="onReadable">When set and the provider announced the size, receives the download as soon as it can be streamed.</param>
-    protected async Task<string> SaveDownloadStreamToFileAsync(DownloadResult result, Song song, bool toCache, CancellationToken cancellationToken, Action<ProgressiveDownload>? onReadable = null)
+    /// <param name="replacedPath">A file this download supersedes, removed only once the new one is in place.</param>
+    protected async Task<string> SaveDownloadStreamToFileAsync(DownloadResult result, Song song, bool toCache, CancellationToken cancellationToken, Action<ProgressiveDownload>? onReadable = null, string? replacedPath = null)
     {
         var basePath = toCache ? CachePath : DownloadPath;
         var outputPath = PathHelper.BuildTrackPath(basePath, song, result.Extension, SubsonicSettings.FolderTemplate, result.DownloadedQuality);
@@ -1047,7 +1017,19 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
             // so tag scanners don't report 0:00. Done last so it survives the metadata write.
             PatchMp4DurationIfNeeded(workPath, result);
 
-            outputPath = MoveToUniquePath(workPath, Path.ChangeExtension(outputPath, Path.GetExtension(workPath)));
+            outputPath = Path.ChangeExtension(outputPath, Path.GetExtension(workPath));
+            if (outputPath == replacedPath)
+            {
+                IOFile.Move(workPath, outputPath, overwrite: true);
+            }
+            else
+            {
+                outputPath = MoveToUniquePath(workPath, outputPath);
+                if (replacedPath != null)
+                {
+                    TryDeleteReplacedFile(replacedPath);
+                }
+            }
             Logger.LogInformation("Downloaded file to: {Path}", outputPath);
 
             // For permanent files, drop a .lrc sidecar so the backing server serves synced
@@ -1187,6 +1169,19 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
             }
         }
         GC.SuppressFinalize(this);
+    }
+
+    private void TryDeleteReplacedFile(string path)
+    {
+        try
+        {
+            IOFile.Delete(path);
+            Logger.LogInformation("Deleted replaced file: {Path}", path);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Failed to delete replaced file: {Path}", path);
+        }
     }
 
     private void TryDeleteStreamingFile(string path)

@@ -146,10 +146,12 @@ public partial class SubsonicModelMapper
                 .Select(s => _responseBuilder.ConvertSongToJson(s)))
             .ToList();
 
-        // Merge albums with playlists (playlists appear as albums with genre "Playlist")
+        // Merge albums with playlists (playlists appear as albums with genre "Playlist").
+        // Playlists go right after the library's own albums: a provider returns dozens of
+        // external albums, and clients that page or cap the list never reach the tail.
         var mergedAlbums = localAlbums
-            .Concat(externalResult.Albums.Select(a => _responseBuilder.ConvertAlbumToJson(a)))
             .Concat(externalPlaylists.Select(p => ConvertPlaylistToAlbumJson(p)))
+            .Concat(externalResult.Albums.Select(a => _responseBuilder.ConvertAlbumToJson(a)))
             .ToList();
         
         // Deduplicate artists by name - prefer local artists over external ones
@@ -215,14 +217,14 @@ public partial class SubsonicModelMapper
             album.Name = ns + "album";
             mergedAlbums.Add(album);
         }
-        foreach (var album in externalResult.Albums)
-        {
-            mergedAlbums.Add(_responseBuilder.ConvertAlbumToXml(album, ns));
-        }
-        // Add playlists as albums
+        // Playlists as albums, ahead of the external albums (see the JSON branch)
         foreach (var playlist in externalPlaylists)
         {
             mergedAlbums.Add(ConvertPlaylistToAlbumXml(playlist, ns));
+        }
+        foreach (var album in externalResult.Albums)
+        {
+            mergedAlbums.Add(_responseBuilder.ConvertAlbumToXml(album, ns));
         }
         
         // Songs
@@ -266,7 +268,10 @@ public partial class SubsonicModelMapper
             ["genre"] = "Playlist",
             ["songCount"] = playlist.TrackCount,
             ["duration"] = playlist.Duration,
-            ["created"] = playlist.CreatedDate.HasValue ? playlist.CreatedDate.Value.ToUniversalTime().ToString("o") : System.DateTime.UtcNow.ToString("o")
+            ["created"] = playlist.CreatedDate.HasValue ? playlist.CreatedDate.Value.ToUniversalTime().ToString("o") : System.DateTime.UtcNow.ToString("o"),
+            // Same markers as external albums: clients split their results on isExternal
+            ["isExternal"] = true,
+            ["displayArtist"] = artistName
         };
         
         if (playlist.CreatedDate.HasValue)
@@ -304,7 +309,9 @@ public partial class SubsonicModelMapper
             new XAttribute("genre", "Playlist"),
             new XAttribute("songCount", playlist.TrackCount),
             new XAttribute("duration", playlist.Duration),
-            new XAttribute("created", playlist.CreatedDate.HasValue ? playlist.CreatedDate.Value.ToUniversalTime().ToString("o") : System.DateTime.UtcNow.ToString("o"))
+            new XAttribute("created", playlist.CreatedDate.HasValue ? playlist.CreatedDate.Value.ToUniversalTime().ToString("o") : System.DateTime.UtcNow.ToString("o")),
+            new XAttribute("isExternal", "true"),
+            new XAttribute("displayArtist", artistName)
         );
         
         if (playlist.CreatedDate.HasValue)
