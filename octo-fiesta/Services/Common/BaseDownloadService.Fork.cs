@@ -104,7 +104,7 @@ public abstract partial class BaseDownloadService
     /// Returns the local path and, for uploads, the Navidrome song id.
     /// </summary>
     private async Task<(string LocalPath, string? NavidromeUploadId)> ForkSaveDownloadAsync(DownloadResult downloadResult,
-        Song song, bool isCache, DownloadInfo info, string? bitrateCandidate, Action<ProgressiveDownload>? onReadable,
+        Song song, bool isCache, string? upgradedPath, string? bitrateCandidate, Action<ProgressiveDownload>? onReadable,
         CancellationToken cancellationToken)
     {
         if (downloadResult.LibraryPath != null)
@@ -113,16 +113,20 @@ public abstract partial class BaseDownloadService
         }
 
         // Use the Navidrome upload API when enabled and we are not in cache mode and
-        // not currently performing a same-path quality upgrade (which relies on backup/replace).
+        // not currently performing a quality upgrade (which replaces the library file in place).
         var uploadService = NavidromeUploadService;
         var useUploadApi = !isCache
-            && string.IsNullOrEmpty(info.BackupPath)
+            && upgradedPath == null
             && bitrateCandidate == null
             && uploadService != null
             && uploadService.IsConfigured;
 
         await using (downloadResult.DownloadStream)
         {
+            if (upgradedPath != null)
+            {
+                return (await SaveDownloadStreamToFileAsync(downloadResult, song, isCache, cancellationToken, onReadable, upgradedPath), null);
+            }
             if (!useUploadApi)
             {
                 return (await ForkSaveDownloadStreamToFileAsync(downloadResult, song, isCache, cancellationToken, bitrateCandidate, onReadable), null);

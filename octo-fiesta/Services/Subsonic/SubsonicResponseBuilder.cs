@@ -246,14 +246,8 @@ public partial class SubsonicResponseBuilder
     {
         var totalDuration = tracks.Sum(s => s.Duration ?? 0);
         
-        // Build artist name with emoji and curator
-        var artistName = $"🎵 {ProviderNames.Display(playlist.Provider)}";
-        if (!string.IsNullOrEmpty(playlist.CuratorName))
-        {
-            artistName += $" {playlist.CuratorName}";
-        }
-        
-        var artistId = $"curator-{playlist.Provider}-{playlist.CuratorName?.ToLowerInvariant().Replace(" ", "-") ?? "unknown"}";
+        var artistName = PlaylistCurator.ArtistName(playlist);
+        var artistId = PlaylistCurator.ArtistId(playlist);
         
         if (format == "json")
         {
@@ -273,6 +267,7 @@ public partial class SubsonicResponseBuilder
                     year = playlist.CreatedDate?.Year ?? 0,
                     genre = "Playlist",
                     isCompilation = false,
+                    isExternal = true,
                     displayArtist = artistName,
                     created = playlist.CreatedDate.HasValue ? playlist.CreatedDate.Value.ToUniversalTime().ToString("o") : System.DateTime.UtcNow.ToString("o"),
                     song = tracks.Select(s => {
@@ -295,6 +290,7 @@ public partial class SubsonicResponseBuilder
             new XAttribute("duration", totalDuration),
             new XAttribute("genre", "Playlist"),
             new XAttribute("coverArt", playlist.Id),
+            new XAttribute("isExternal", "true"),
             new XAttribute("displayArtist", artistName),
             new XAttribute("created", playlist.CreatedDate.HasValue ? playlist.CreatedDate.Value.ToUniversalTime().ToString("o") : System.DateTime.UtcNow.ToString("o"))
         );

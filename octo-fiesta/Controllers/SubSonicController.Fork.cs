@@ -58,9 +58,9 @@ public partial class SubsonicController
     // that the answer is cached and the page never waits.
     private static readonly TimeSpan FirstLookupBudget = TimeSpan.FromSeconds(2);
 
-    private async Task<Album?> FindExternalAlbumAsync(string artistName, string albumName, List<string> localTitles)
+    private async Task<Album?> FindExternalAlbumAsync(string artistName, string albumName, IReadOnlyCollection<string> localReleaseTypes, List<string> localTitles)
     {
-        Task<Album?> Resolve() => ResolveExternalAlbumAsync(artistName, albumName, localTitles);
+        Task<Album?> Resolve() => ResolveExternalAlbumAsync(artistName, albumName, localReleaseTypes, localTitles);
 
         var albumMergeCache = HttpContext?.RequestServices?.GetService<ExternalAlbumMergeCache>();
         if (albumMergeCache == null)
@@ -91,9 +91,10 @@ public partial class SubsonicController
 
     /// <summary>
     /// The provider album this library album is, or null: the same artist, the same title
-    /// (or the title plus an edition suffix) and tracks in common with the library album.
+    /// (or the title plus an edition suffix), the same release type when both know it, and tracks
+    /// in common with the library album.
     /// </summary>
-    private async Task<Album?> ResolveExternalAlbumAsync(string artistName, string albumName, List<string> localTitles)
+    private async Task<Album?> ResolveExternalAlbumAsync(string artistName, string albumName, IReadOnlyCollection<string> localReleaseTypes, List<string> localTitles)
     {
         var externalAlbumsSearch = await _metadataService.SearchAlbumsAsync($"{artistName} {albumName}", 5);
 
@@ -103,8 +104,7 @@ public partial class SubsonicController
             .Where(c => IsSameArtistOrCollaboration(c.Artist, artistName))
             .ToList();
 
-        var albumKey = StringNormalizer.CreateComparisonKey(albumName);
-        var exact = sameArtistCandidates.Where(c => StringNormalizer.CreateComparisonKey(c.Title) == albumKey).ToList();
+        var exact = sameArtistCandidates.Where(c => IsSameRelease(c, albumName, localReleaseTypes)).ToList();
         var editions = sameArtistCandidates.Except(exact).Where(c => IsSameAlbumWithEditionSuffix(c.Title, albumName));
 
         foreach (var candidate in exact.Concat(editions).Take(3))
@@ -120,11 +120,11 @@ public partial class SubsonicController
     }
 
     /// <summary>
-    /// The provider album to merge into a library album, and the library's song title keys (comparison
-    /// and dedupe keys) so tracks the library already holds are not listed twice.
+    /// The provider album to merge into a library album, and the library's song title keys (comparison,
+    /// dedupe and track keys) so tracks the library already holds are not listed twice.
     /// </summary>
     private async Task<(Album? ExternalAlbum, HashSet<string> LocalSongTitles)> ForkFindExternalAlbumAsync(
-        string artistName, string albumName, List<object> localSongs, XElement? albumXml)
+        string artistName, string albumName, IReadOnlyCollection<string> localReleaseTypes, List<object> localSongs, XElement? albumXml)
     {
         var localSongTitles = new HashSet<string>();
         var localTitles = new List<string>();
@@ -136,6 +136,7 @@ public partial class SubsonicController
                 localTitles.Add(title);
                 localSongTitles.Add(StringNormalizer.CreateComparisonKey(title));
                 localSongTitles.Add(StringNormalizer.CreateSongTitleDedupeKey(title));
+                localSongTitles.Add(TrackMatcher.CreateTrackKey(title));
             }
         }
         foreach (var song in ChildElements(albumXml, "song"))
@@ -144,9 +145,10 @@ public partial class SubsonicController
             localTitles.Add(title ?? "");
             localSongTitles.Add(StringNormalizer.CreateComparisonKey(title));
             localSongTitles.Add(StringNormalizer.CreateSongTitleDedupeKey(title));
+            localSongTitles.Add(TrackMatcher.CreateTrackKey(title));
         }
 
-        return (await FindExternalAlbumAsync(artistName, albumName, localTitles), localSongTitles);
+        return (await FindExternalAlbumAsync(artistName, albumName, localReleaseTypes, localTitles), localSongTitles);
     }
 
     /// <summary>

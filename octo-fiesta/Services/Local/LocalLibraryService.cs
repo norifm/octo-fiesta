@@ -145,6 +145,11 @@ public partial class LocalLibraryService : ILocalLibraryService
             {
                 external = new TrackInfo(mapping.Title, mapping.Artist);
             }
+            else if (!_subsonicSettings.ReuseLibraryTracks)
+            {
+                // A track octo-fiesta did not download is never taken from another album
+                return matches;
+            }
             else
             {
                 var externalSong = await _metadataService.GetSongAsync(externalProvider, externalId);
@@ -582,7 +587,7 @@ public partial class LocalLibraryService : ILocalLibraryService
         var parts = id.Split('-');
         
         // Known types for the new format
-        var knownTypes = new HashSet<string> { "song", "album", "artist" };
+        var knownTypes = new HashSet<string> { "song", "album", "artist", "playlist" };
         
         // New format: ext-{provider}-{type}-{id} (e.g., ext-deezer-artist-259)
         // Only use new format if parts[2] is a known type

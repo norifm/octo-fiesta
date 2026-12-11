@@ -49,10 +49,12 @@ public static class ExternalAlbumMatcher
         {
             candidateKeys.Add(StringNormalizer.CreateComparisonKey(song.Title));
             candidateKeys.Add(StringNormalizer.CreateSongTitleDedupeKey(song.Title));
+            candidateKeys.Add(TrackMatcher.CreateTrackKey(song.Title));
         }
 
         var shared = localTitles.Count(t => candidateKeys.Contains(StringNormalizer.CreateComparisonKey(t))
-            || candidateKeys.Contains(StringNormalizer.CreateSongTitleDedupeKey(t)));
+            || candidateKeys.Contains(StringNormalizer.CreateSongTitleDedupeKey(t))
+            || candidateKeys.Contains(TrackMatcher.CreateTrackKey(t)));
         return shared > 0 && shared * 2 >= localTitles.Count;
     }
 }

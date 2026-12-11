@@ -18,6 +18,22 @@ public enum DownloadMode
 }
 
 /// <summary>
+/// What starring an external song or album does
+/// </summary>
+public enum StarMode
+{
+    /// <summary>
+    /// Download it to the library (default behavior)
+    /// </summary>
+    Download,
+
+    /// <summary>
+    /// Download it, then add it to the Subsonic server's favorites once it is in the library
+    /// </summary>
+    DownloadAndFavorite
+}
+
+/// <summary>
 /// Explicit content filter mode
 /// </summary>
 public enum ExplicitFilter
@@ -152,6 +168,14 @@ public partial class SubsonicSettings
     /// Values: "Track" (download only played track), "Album" (download full album when playing a track)
     /// </summary>
     public DownloadMode DownloadMode { get; set; } = DownloadMode.Track;
+
+    /// <summary>
+    /// What starring an external song or album does (default: Download)
+    /// Environment variable: STAR_MODE
+    /// Values: "Download" (download it), "DownloadAndFavorite" (download it, then star it on the
+    /// Subsonic server once it is in the library)
+    /// </summary>
+    public StarMode StarMode { get; set; } = StarMode.Download;
     
     /// <summary>
     /// Defines how many downloads can concurrently run (default: 1, max: 5).
@@ -251,4 +275,40 @@ public partial class SubsonicSettings
     /// automation, avoiding costly full library scans (e.g. Plex via Plexsonic).
     /// </summary>
     public bool DisableLibraryScan { get; set; } = false;
+
+    /// <summary>
+    /// Reverse proxies allowed to give the client address through X-Forwarded-For,
+    /// as IP addresses or CIDR ranges separated by commas (default: none)
+    /// Environment variable: TRUSTED_PROXIES
+    /// </summary>
+    public string? TrustedProxies { get; set; }
+
+    /// <summary>
+    /// Only Subsonic admins see and download music from the streaming provider, other users
+    /// get their library as if octo-fiesta were not there (default: false)
+    /// Environment variable: EXTERNAL_ADMINS_ONLY
+    /// </summary>
+    public bool ExternalAdminsOnly { get; set; } = false;
+
+    /// <summary>
+    /// Use a recording the library already holds on another album instead of downloading it
+    /// again (default: true). Disabled, every album is downloaded in full, duplicates included.
+    /// Environment variable: REUSE_LIBRARY_TRACKS
+    /// </summary>
+    public bool ReuseLibraryTracks { get; set; } = true;
+
+    /// <summary>
+    /// Minutes the provider's answers (searches, songs, albums, artists, playlists) are kept in
+    /// memory before being asked again (default: 10). 0 asks the provider every time.
+    /// Environment variable: METADATA_CACHE_MINUTES
+    /// </summary>
+    public int MetadataCacheMinutes { get; set; } = 10;
+
+    /// <summary>
+    /// Look up each downloaded track on MusicBrainz and write its recording and release ids
+    /// in the tags (default: false). MusicBrainz allows one request per second, so each track
+    /// takes about a second longer to be written.
+    /// Environment variable: MUSICBRAINZ_LOOKUP
+    /// </summary>
+    public bool MusicBrainzLookup { get; set; } = false;
 }

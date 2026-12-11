@@ -26,6 +26,8 @@ if (TidalLoginCommand.IsRequested(args))
 builder.Services.AddControllers();
 builder.Services.AddForkFeatures(builder.Configuration);
 builder.Services.AddHttpClient();
+builder.Services.AddTransient<ClientAddressHandler>();
+builder.Services.ConfigureHttpClientDefaults(client => client.AddHttpMessageHandler<ClientAddressHandler>());
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 builder.Services.AddHttpContextAccessor();
@@ -58,6 +60,13 @@ builder.Configuration.GetSection("Subsonic").Bind(subsonicSettings);
 var musicService = subsonicSettings.MusicService;
 var enableExternalPlaylists = subsonicSettings.EnableExternalPlaylists;
 
+var trustedProxies = subsonicSettings.TrustedProxies;
+if (!string.IsNullOrWhiteSpace(trustedProxies))
+{
+    builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(
+        options => TrustedProxies.Configure(options, trustedProxies));
+}
+
 // Business services
 // Registered as Singleton to share state (mappings cache, scan debounce, download tracking, rate limiting)
 builder.Services.AddSingleton<ILocalLibraryService, LocalLibraryService>();
@@ -79,6 +88,17 @@ builder.Services.AddHttpClient(LrclibLyricsService.HttpClientName, client =>
     // LRCLIB etiquette: identify the app with a contact/repo URL.
     client.DefaultRequestHeaders.UserAgent.ParseAdd(
         "octo-fiesta (https://github.com/V1ck3s/octo-fiesta)");
+});
+
+// MusicBrainz ids for downloaded tracks. Always registered; gated at runtime by MusicBrainzLookup.
+builder.Services.AddSingleton<octo_fiesta.Services.MusicBrainz.MusicBrainzService>();
+builder.Services.AddHttpClient(octo_fiesta.Services.MusicBrainz.MusicBrainzService.HttpClientName, client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+    // MusicBrainz etiquette: name the app, its version and a contact
+    var version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+    client.DefaultRequestHeaders.UserAgent.ParseAdd(
+        $"octo-fiesta/{version} ( https://github.com/V1ck3s/octo-fiesta )");
 });
 
 // Register music service based on configuration
@@ -160,6 +180,21 @@ else
     builder.Services.AddSingleton<IDownloadService, DeezerDownloadService>();
 }
 
+// Every provider's answers are kept a while, the secondary playlist provider's included
+if (subsonicSettings.MetadataCacheMinutes > 0)
+{
+    var cacheDuration = TimeSpan.FromMinutes(subsonicSettings.MetadataCacheMinutes);
+    for (var i = 0; i < builder.Services.Count; i++)
+    {
+        var registration = builder.Services[i];
+        if (registration.ServiceType == typeof(IMusicMetadataService) && registration.ImplementationType is { } provider)
+        {
+            builder.Services[i] = ServiceDescriptor.Singleton<IMusicMetadataService>(sp => new CachedMetadataService(
+                (IMusicMetadataService)ActivatorUtilities.CreateInstance(sp, provider), cacheDuration));
+        }
+    }
+}
+
 // Read by the Deezer services and validator, whichever role Deezer has
 builder.Services.AddSingleton<DeezerAccount>();
 
@@ -197,6 +232,12 @@ builder.Services.AddCors(options =>
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
+// The client address behind a trusted reverse proxy is known before anything else runs
+if (!string.IsNullOrWhiteSpace(trustedProxies))
+{
+    app.UseForwardedHeaders();
+}
+
 // Enable request body buffering FIRST to allow multiple reads (for proxy forwarding)
 app.UseRequestBodyBuffering();
 

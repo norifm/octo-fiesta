@@ -42,7 +42,8 @@ services:
       - Library__MappingsPath=${MAPPINGS_PATH:-}
       
       # ===== SUBSONIC SETTINGS =====
-      # Navidrome/Subsonic server URL
+      # Navidrome/Subsonic server URL. Inside the container, localhost is octo-fiesta itself, so
+      # use the Navidrome container name on a shared network (http://navidrome:4533) or the host IP
       - Subsonic__Url=${SUBSONIC_URL:-http://localhost:4533}
       # Admin username to perform actions on navidrome server that require admin permissions (optional)
       - Subsonic__AdminUsername=${SUBSONIC_ADMIN_USERNAME:-}
@@ -62,6 +63,9 @@ services:
       - Subsonic__ExplicitFilter=${EXPLICIT_FILTER:-All}
       # Download mode: Track (only requested track), Album (full album when playing a track)
       - Subsonic__DownloadMode=${DOWNLOAD_MODE:-Track}
+      # Starring an external song or album: Download (download it) or DownloadAndFavorite
+      # (download it, then add it to the Subsonic server's favorites) (default: Download)
+      - Subsonic__StarMode=${STAR_MODE:-Download}
       # Maximum number of downloads running at the same time (default: 1, max: 5)
       - Subsonic__MaxConcurrentDownloads=${MAX_CONCURRENT_DOWNLOADS:-1}
       # Cover size for external content: Display (500-640 px) or Large (largest available) (default: Display)
@@ -75,6 +79,16 @@ services:
       # Disable triggering a library scan after a download completes (default: false)
       # Useful if your Subsonic server or an external automation already picks up new files
       - Subsonic__DisableLibraryScan=${DISABLE_LIBRARY_SCAN:-false}
+      # Reverse proxies allowed to give the client address through X-Forwarded-For (default: none)
+      - Subsonic__TrustedProxies=${TRUSTED_PROXIES:-}
+      # Only Subsonic admins see and download music from the streaming provider (default: false)
+      - Subsonic__ExternalAdminsOnly=${EXTERNAL_ADMINS_ONLY:-false}
+      # Use a track the library already holds on another album instead of downloading it again (default: true)
+      - Subsonic__ReuseLibraryTracks=${REUSE_LIBRARY_TRACKS:-true}
+      # Minutes the provider's answers are kept in memory, 0 to ask it every time (default: 10)
+      - Subsonic__MetadataCacheMinutes=${METADATA_CACHE_MINUTES:-10}
+      # Write MusicBrainz ids in the tags of downloaded tracks (default: false)
+      - Subsonic__MusicBrainzLookup=${MUSICBRAINZ_LOOKUP:-false}
       # Folder template for organizing downloaded files (default: {artist}/{album}/{track} - {title})
       # Available placeholders: {artistLetter}, {artist}, {album}, {title}, {track}, {disc}, {year}, {genre}, {quality}
       - Subsonic__FolderTemplate=${FOLDER_TEMPLATE}
@@ -97,6 +111,9 @@ services:
       - Qobuz__UserId=${QOBUZ_USER_ID:-}
       # Preferred audio quality: FLAC, FLAC_24_HIGH, FLAC_24_LOW, FLAC_16, MP3_320 (optional)
       - Qobuz__Quality=${QOBUZ_QUALITY:-}
+      # App ID and secret (optional), needed when the token comes from another Qobuz app
+      - Qobuz__AppId=${QOBUZ_APP_ID:-}
+      - Qobuz__AppSecret=${QOBUZ_APP_SECRET:-}
       - Qobuz__DownloadPath=${QOBUZ_DOWNLOAD_PATH:-}
       
       # ===== TIDAL SETTINGS =====

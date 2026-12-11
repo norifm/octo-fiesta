@@ -210,41 +210,6 @@ public class SubsonicModelMapperDeduplicationTests
     }
 
     [Fact]
-    public void MergeSearchResults_DropsExternalAlbum_WhenArtistAlbumTitleMatchesLocal()
-    {
-        var localAlbums = new List<object>
-        {
-            new Dictionary<string, object>
-            {
-                ["id"] = "local-album-1",
-                ["name"] = "Currents",
-                ["artist"] = "Tame Impala"
-            }
-        };
-        var externalResult = new SearchResult
-        {
-            Songs = new List<Song>(),
-            Albums = new List<Album>
-            {
-                new Album
-                {
-                    Id = "ext-qobuz-album-555",
-                    Title = "Currents",
-                    Artist = "Tame Impala"
-                }
-            },
-            Artists = new List<Artist>()
-        };
-
-        var (_, mergedAlbums, _) = _mapper.MergeSearchResults(
-            new List<object>(), localAlbums, new List<object>(),
-            externalResult, new List<ExternalPlaylist>(),
-            new Dictionary<string, LocalSongMapping>(), true);
-
-        Assert.Single(mergedAlbums);
-    }
-
-    [Fact]
     public void MergeSearchResults_KeepsAllExternal_WhenLocalListsAreEmpty()
     {
         var externalResult = new SearchResult
@@ -376,39 +341,6 @@ public class SubsonicModelMapperDeduplicationTests
             externalResult, new List<ExternalPlaylist>(), mappings, false);
 
         Assert.Single(mergedSongs);
-    }
-
-    [Fact]
-    public void MergeSearchResults_Xml_DropsExternalAlbum_WhenArtistAlbumTitleMatchesLocal()
-    {
-        var localAlbums = new List<object>
-        {
-            new XElement("album",
-                new XAttribute("id", "local-album-1"),
-                new XAttribute("name", "Currents"),
-                new XAttribute("artist", "Tame Impala"))
-        };
-        var externalResult = new SearchResult
-        {
-            Songs = new List<Song>(),
-            Albums = new List<Album>
-            {
-                new Album
-                {
-                    Id = "ext-qobuz-album-555",
-                    Title = "Currents",
-                    Artist = "Tame Impala"
-                }
-            },
-            Artists = new List<Artist>()
-        };
-
-        var (_, mergedAlbums, _) = _mapper.MergeSearchResults(
-            new List<object>(), localAlbums, new List<object>(),
-            externalResult, new List<ExternalPlaylist>(),
-            new Dictionary<string, LocalSongMapping>(), false);
-
-        Assert.Single(mergedAlbums);
     }
 
     [Fact]

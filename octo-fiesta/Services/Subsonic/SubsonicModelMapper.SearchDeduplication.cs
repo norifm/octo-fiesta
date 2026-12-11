@@ -38,17 +38,6 @@ public partial class SubsonicModelMapper
             }
         }
 
-        var localAlbumKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var album in localAlbums)
-        {
-            // Subsonic uses "name" for album titles; some clients expose "title" too.
-            var key = BuildAlbumKey(LocalField(album, "artist"), LocalField(album, "name") ?? LocalField(album, "title"));
-            if (key != null)
-            {
-                localAlbumKeys.Add(key);
-            }
-        }
-
         var localArtistKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var artist in localArtists)
         {
@@ -66,9 +55,8 @@ public partial class SubsonicModelMapper
             Songs = externalResult.Songs
                 .Where(s => !ShouldDropExternalSong(s, mappings, localSongIds, localSongKeys))
                 .ToList(),
-            Albums = externalResult.Albums
-                .Where(a => !ShouldDropExternalAlbum(a, localAlbumKeys))
-                .ToList(),
+            // An external copy of a library album was already dropped (DropExternalCopiesOfLibraryAlbumsAsync)
+            Albums = externalResult.Albums,
         };
 
         // Providers (notably Qobuz) sometimes return several near-duplicate yearly snapshots
@@ -141,32 +129,10 @@ public partial class SubsonicModelMapper
         return key != null && localSongKeys.Contains(key);
     }
 
-    /// <summary>
-    /// Drops external albums whose normalized (artist, title) matches an album returned
-    /// by the local Navidrome search. There is no album-level mapping store, so this
-    /// relies on metadata alone.
-    /// </summary>
-    private static bool ShouldDropExternalAlbum(Album album, HashSet<string> localAlbumKeys)
-    {
-        var key = BuildAlbumKey(album.Artist, album.Title);
-        return key != null && localAlbumKeys.Contains(key);
-    }
-
     private static string? BuildSongKey(string? artist, string? title)
     {
         var artistKey = StringNormalizer.CreateComparisonKey(artist);
         var titleKey = StringNormalizer.CreateSongTitleDedupeKey(title);
-        if (artistKey.Length == 0 || titleKey.Length == 0)
-        {
-            return null;
-        }
-        return artistKey + "\u0001" + titleKey;
-    }
-
-    private static string? BuildAlbumKey(string? artist, string? title)
-    {
-        var artistKey = StringNormalizer.CreateComparisonKey(artist);
-        var titleKey = StringNormalizer.CreateComparisonKey(title);
         if (artistKey.Length == 0 || titleKey.Length == 0)
         {
             return null;
