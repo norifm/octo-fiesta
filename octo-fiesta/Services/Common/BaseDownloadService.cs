@@ -303,7 +303,7 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
         try
         {
             var mapping = await LocalLibraryService.GetMappingForExternalSongAsync(ProviderName, externalId);
-            if (mapping == null || !IsQualityUpgradeAvailable(mapping.DownloadedQuality))
+            if (mapping == null || !IsQualityUpgradeAvailable(mapping))
             {
                 return;
             }
@@ -312,9 +312,10 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
             await DownloadSongInternalAsync(ProviderName, externalId, triggerAlbumDownload, forcePermanent: true, cancellationToken);
 
             var upgraded = await LocalLibraryService.GetMappingForExternalSongAsync(ProviderName, externalId);
-            upgradeUnavailable = upgraded != null && IsQualityUpgradeAvailable(upgraded.DownloadedQuality);
+            upgradeUnavailable = upgraded != null && IsQualityUpgradeAvailable(upgraded);
             if (upgradeUnavailable)
             {
+                await LocalLibraryService.MarkUpgradeUnavailableAsync(ProviderName, externalId, GetTargetQuality()!);
                 Logger.LogInformation("{Provider}:{ExternalId} is not available above {Quality}, giving up on the upgrade",
                     ProviderName, externalId, upgraded!.DownloadedQuality ?? "unknown");
             }
@@ -575,10 +576,12 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
     /// </summary>
     protected abstract string? GetTargetQuality();
 
-    private bool IsQualityUpgradeAvailable(string? downloadedQuality)
+    private bool IsQualityUpgradeAvailable(LocalSongMapping mapping)
     {
+        var targetQuality = GetTargetQuality();
         return SubsonicSettings.AutoUpgradeQuality
-            && QualityHelper.ShouldUpgrade(downloadedQuality, GetTargetQuality());
+            && mapping.UpgradeUnavailableFor != targetQuality
+            && QualityHelper.ShouldUpgrade(mapping.DownloadedQuality, targetQuality);
     }
 
     #endregion
@@ -779,7 +782,7 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
                 {
                     // Check if we should upgrade quality
                     var targetQuality = GetTargetQuality();
-                    bool shouldUpgrade = IsQualityUpgradeAvailable(existingMapping.DownloadedQuality);
+                    bool shouldUpgrade = IsQualityUpgradeAvailable(existingMapping);
 
                     // No upgrade needed – return already downloaded path
                     if (!shouldUpgrade)
