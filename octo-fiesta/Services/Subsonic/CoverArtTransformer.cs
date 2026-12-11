@@ -11,7 +11,10 @@ namespace octo_fiesta.Services.Subsonic;
 
 public interface ICoverArtTransformer
 {
-    Task<CoverArtTransformResult> ApplyExternalTreatmentAsync(byte[] sourceBytes, string contentType, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// The cover with the external treatment, first scaled down to fit <paramref name="maxSize"/> when it is larger.
+    /// </summary>
+    Task<CoverArtTransformResult> ApplyExternalTreatmentAsync(byte[] sourceBytes, string contentType, int? maxSize = null, CancellationToken cancellationToken = default);
 }
 
 public sealed record CoverArtTransformResult(byte[] Bytes, string ContentType);
@@ -37,19 +40,27 @@ public sealed class CoverArtTransformer : ICoverArtTransformer
     public async Task<CoverArtTransformResult> ApplyExternalTreatmentAsync(
         byte[] sourceBytes,
         string contentType,
+        int? maxSize = null,
         CancellationToken cancellationToken = default)
     {
         var sizeLevel = _settings.GetIndicatorSize();
         var saturationLevel = _settings.GetIndicatorSaturation();
         var indicatorColor = _settings.ResolveIndicatorColor();
 
-        if (sizeLevel == 0 && saturationLevel == 0)
+        if (sizeLevel == 0 && saturationLevel == 0 && !NeedsScaling(sourceBytes, maxSize))
         {
             return new CoverArtTransformResult(sourceBytes, contentType);
         }
 
         var format = Image.DetectFormat(sourceBytes);
         using var image = Image.Load<Rgba32>(sourceBytes);
+
+        // A client asking for a thumbnail gets one: badging and sending the full-size cover costs the
+        // server's CPU and the client's bandwidth for pixels it throws away.
+        if (maxSize is > 0 && (image.Width > maxSize || image.Height > maxSize))
+        {
+            image.Mutate(x => x.Resize(new ResizeOptions { Size = new Size(maxSize.Value), Mode = ResizeMode.Max }));
+        }
 
         ApplySaturation(image, saturationLevel);
 
@@ -63,6 +74,17 @@ public sealed class CoverArtTransformer : ICoverArtTransformer
         var encoder = GetEncoder(contentType, format);
         await image.SaveAsync(output, encoder, cancellationToken);
         return new CoverArtTransformResult(output.ToArray(), GetOutputContentType(contentType, format));
+    }
+
+    private static bool NeedsScaling(byte[] sourceBytes, int? maxSize)
+    {
+        if (maxSize is not > 0)
+        {
+            return false;
+        }
+
+        var info = Image.Identify(sourceBytes);
+        return info.Width > maxSize || info.Height > maxSize;
     }
 
     internal static int ComputeTriangleLeg(Image<Rgba32> image, int sizeLevel)

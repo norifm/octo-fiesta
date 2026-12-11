@@ -66,6 +66,23 @@ public class CoverArtTransformerTests
     }
 
     [Fact]
+    public async Task ApplyExternalTreatmentAsync_MaxSize_ScalesDownToFit()
+    {
+        var source = await CreateSolidJpegAsync(1280, 1280, new Rgba32(120, 80, 200));
+        var badged = CreateTransformer(new ExternalCoverSettings { IndicatorSize = 1, IndicatorSaturation = 0, IndicatorColor = "0" });
+        var plain = CreateTransformer(new ExternalCoverSettings { IndicatorSize = 0, IndicatorSaturation = 0 });
+
+        var small = await badged.ApplyExternalTreatmentAsync(source, "image/jpeg", 300);
+        var plainSmall = await plain.ApplyExternalTreatmentAsync(source, "image/jpeg", 300);
+        var full = await badged.ApplyExternalTreatmentAsync(source, "image/jpeg", 2000);
+
+        Assert.Equal(300, Image.Identify(small.Bytes).Width);
+        Assert.Equal(300, Image.Identify(plainSmall.Bytes).Width);
+        Assert.Equal(1280, Image.Identify(full.Bytes).Width);
+        Assert.True(small.Bytes.Length < full.Bytes.Length);
+    }
+
+    [Fact]
     public async Task ApplyExternalTreatmentAsync_Saturation1_ReducesColorSpread()
     {
         var source = await CreateGradientPngAsync(200, 200);

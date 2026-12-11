@@ -78,7 +78,7 @@ public sealed class BadgedCoverArtService : IBadgedCoverArtService
             transformKey,
             async token =>
             {
-                var transformed = await _coverArtTransformer.ApplyExternalTreatmentAsync(sourcePayload.Bytes, sourcePayload.ContentType, token);
+                var transformed = await _coverArtTransformer.ApplyExternalTreatmentAsync(sourcePayload.Bytes, sourcePayload.ContentType, requestedSize, token);
                 return new CoverArtPayload(transformed.Bytes, transformed.ContentType);
             },
             cancellationToken);
