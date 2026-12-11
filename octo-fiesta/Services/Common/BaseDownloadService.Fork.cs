@@ -129,7 +129,7 @@ public abstract partial class BaseDownloadService
             }
 
             var uploaded = await UploadDownloadStreamToNavidromeAsync(
-                downloadResult, song, uploadService!, cancellationToken);
+                downloadResult, song, uploadService!, onReadable, cancellationToken);
 
             if (uploaded == null)
             {
@@ -235,6 +235,7 @@ public abstract partial class BaseDownloadService
         DownloadResult result,
         Song song,
         INavidromeUploadService uploadService,
+        Action<ProgressiveDownload>? onReadable,
         CancellationToken cancellationToken)
     {
         // Stage the file in a scratch dir outside the library so Navidrome only ever sees the
@@ -251,10 +252,11 @@ public abstract partial class BaseDownloadService
         {
             await using (var outputFile = IOFile.Create(stagingPath))
             {
-                await result.DownloadStream.CopyToAsync(outputFile, cancellationToken);
+                await ForkCopyDownloadAsync(result, song, stagingPath, outputFile, onReadable, cancellationToken);
             }
 
             await WriteMetadataAsync(stagingPath, song, cancellationToken);
+            PatchMp4DurationIfNeeded(stagingPath, result);
 
             // Compute the destination folder for the upload using the same artist/album layout
             // as the local download path, optionally prefixed by NavidromeUploadFolder.

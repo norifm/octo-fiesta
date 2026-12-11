@@ -10,6 +10,7 @@ using octo_fiesta.Models.Settings;
 using octo_fiesta.Services;
 using octo_fiesta.Services.Common;
 using octo_fiesta.Services.Local;
+using octo_fiesta.Services.Subsonic;
 
 namespace octo_fiesta.Tests;
 
@@ -502,7 +503,39 @@ public class BaseDownloadServiceStreamingTests : IDisposable
         metadata.Verify(x => x.GetSongAsync(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
     }
 
-    private FakeStreamingDownloadService CreateService(Mock<IMusicMetadataService>? metadataOverride = null, double prebufferSeconds = 0, bool streamWhileDownloading = true, int maxConcurrentDownloads = 1)
+    [Fact]
+    public async Task DownloadAndStreamAsync_ThroughNavidromeUpload_ReturnsBeforeTheDownloadEnds()
+    {
+        byte[]? uploaded = null;
+        var upload = new Mock<INavidromeUploadService>();
+        upload.Setup(x => x.IsConfigured).Returns(true);
+        upload
+            .Setup(x => x.UploadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string path, string folder, string name, CancellationToken _) =>
+            {
+                uploaded = await File.ReadAllBytesAsync(path);
+                return new NavidromeUploadResult("nd-1", $"{folder}/{name}", 1, null);
+            });
+        var service = CreateService(upload: upload.Object);
+        var track = service.AddTrack("1", length: FlacHeader.Length + 2);
+
+        await track.WriteAsync(FlacHeader);
+        var (stream, _) = await service.DownloadAndStreamAsync("fake", "1").WaitAsync(Timeout);
+        await using (stream)
+        {
+            await track.WriteAsync([1, 2]);
+            await track.CompleteAsync();
+
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer).WaitAsync(Timeout);
+            Assert.Equal(FlacHeader.Concat(new byte[] { 1, 2 }), buffer.ToArray());
+        }
+
+        await WaitForStatusAsync(service, "ext-fake-1", DownloadStatus.Completed);
+        Assert.Equal(FlacHeader.Concat(new byte[] { 1, 2 }), uploaded);
+    }
+
+    private FakeStreamingDownloadService CreateService(Mock<IMusicMetadataService>? metadataOverride = null, double prebufferSeconds = 0, bool streamWhileDownloading = true, int maxConcurrentDownloads = 1, INavidromeUploadService? upload = null)
     {
         // Behaves like the real library: a registered download is found on the next lookup
         var registered = new ConcurrentDictionary<string, LocalSongMapping>();
@@ -538,6 +571,9 @@ public class BaseDownloadServiceStreamingTests : IDisposable
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Library:DownloadPath"] = _downloadPath })
             .Build();
 
+        var serviceProvider = new Mock<IServiceProvider>();
+        serviceProvider.Setup(x => x.GetService(typeof(INavidromeUploadService))).Returns(upload);
+
         var service = new FakeStreamingDownloadService(
             new Mock<IHttpClientFactory>().Object,
             config,
@@ -549,7 +585,7 @@ public class BaseDownloadServiceStreamingTests : IDisposable
                 StreamPrebufferSeconds = prebufferSeconds,
                 MaxConcurrentDownloads = maxConcurrentDownloads
             },
-            new Mock<IServiceProvider>().Object,
+            serviceProvider.Object,
             NullLogger.Instance);
         _services.Add(service);
         return service;
