@@ -40,6 +40,12 @@ public interface IDownloadService
     Task<(Stream Stream, string FilePath)> DownloadAndStreamAsync(string externalProvider, string externalId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// The raw copy a player started streaming while the track downloaded, kept for a while after:
+    /// a range request must get the bytes the player started on, not the tagged library file.
+    /// </summary>
+    (Stream Stream, string FilePath)? OpenStreamedCopy(string externalProvider, string externalId);
+
+    /// <summary>
     /// Re-downloads an already owned track at the configured target quality, detached from
     /// any request. Does nothing when the track is already at that quality or better.
     /// </summary>

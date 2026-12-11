@@ -199,6 +199,13 @@ public partial class SubsonicController : ControllerBase
         // The player asks for the cover as playback starts; have it ready by then
         _coverArt.Prefetch(provider!, externalId!);
 
+        // A player that started on the raw download keeps getting those bytes for its range requests
+        if (_subsonicSettings.StreamWhileDownloading
+            && _downloadService.OpenStreamedCopy(provider!, externalId!) is { } streamed)
+        {
+            return File(streamed.Stream, GetContentType(streamed.FilePath), enableRangeProcessing: true);
+        }
+
         // Serve an already-owned copy from the library instead of re-downloading. A copy
         // below the target quality is still served right away, the upgrade runs in background.
         var ownedSongId = await _localLibraryService.GetLocalIdForExternalSongAsync(provider!, externalId!);

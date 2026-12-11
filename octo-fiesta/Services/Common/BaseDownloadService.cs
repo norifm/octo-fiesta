@@ -183,10 +183,9 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
         }
         else
         {
-            var songId = $"ext-{ProviderName}-{externalId}";
-            if (_finishedStreams.TryGetValue(songId, out var finished) && finished.TryOpenReader() is { } finishedReader)
+            if (OpenStreamedCopy(externalProvider, externalId) is { } streamed)
             {
-                return (finishedReader, finished.TargetPath);
+                return streamed;
             }
 
             // Playback skips the background queue, and follows the track's download if one is already running
@@ -209,6 +208,18 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
         // FileShare.Delete allows move/rename operations while the file is being streamed (required for cache-to-permanent on star)
         var stream = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         return (stream, localPath);
+    }
+
+    public (Stream Stream, string FilePath)? OpenStreamedCopy(string externalProvider, string externalId)
+    {
+        EnsureProvider(externalProvider);
+        var songId = $"ext-{ProviderName}-{externalId}";
+        // A running download is kept here until it lands in _finishedStreams, past the library mapping
+        var streamed = _finishedStreams.TryGetValue(songId, out var finished) ? finished
+            : _runningDownloads.TryGetValue(songId, out var running) && running.Readable.IsCompletedSuccessfully
+                && running.Readable.Result is { WasStreamed: true } progressive ? progressive
+            : null;
+        return streamed?.TryOpenReader() is { } reader ? (reader, streamed.TargetPath) : null;
     }
 
     public DownloadInfo? GetDownloadStatus(string songId)

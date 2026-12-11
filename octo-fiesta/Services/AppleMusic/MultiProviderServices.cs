@@ -104,6 +104,9 @@ public class MultiProviderDownloadService : IDownloadService
     public Task<(Stream Stream, string FilePath)> DownloadAndStreamAsync(string externalProvider, string externalId, CancellationToken cancellationToken = default) =>
         For(externalProvider).DownloadAndStreamAsync(externalProvider, externalId, cancellationToken);
 
+    public (Stream Stream, string FilePath)? OpenStreamedCopy(string externalProvider, string externalId) =>
+        For(externalProvider).OpenStreamedCopy(externalProvider, externalId);
+
     public void UpgradeQualityInBackground(string externalProvider, string externalId) =>
         For(externalProvider).UpgradeQualityInBackground(externalProvider, externalId);
 
