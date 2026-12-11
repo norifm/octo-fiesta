@@ -79,6 +79,45 @@ public static class Mp4DurationPatcher
         return patched;
     }
 
+    /// <summary>
+    /// Whether the MP4 starting with <paramref name="head"/> states its length in <c>moov/mvhd</c>, as
+    /// YouTube's do (Tidal's fMP4 says 0): such a file needs no patch. False when the head ends before
+    /// the <c>mvhd</c>.
+    /// </summary>
+    public static bool StatesDuration(byte[] head)
+    {
+        var offset = 0;
+        while (offset + 8 <= head.Length)
+        {
+            long size = BinaryPrimitives.ReadUInt32BigEndian(head.AsSpan(offset, 4));
+            var boxType = System.Text.Encoding.ASCII.GetString(head, offset + 4, 4);
+            var headerSize = 8;
+            if (size == 1)
+            {
+                if (offset + 16 > head.Length)
+                {
+                    return false;
+                }
+                size = (long)BinaryPrimitives.ReadUInt64BigEndian(head.AsSpan(offset + 8, 8));
+                headerSize = 16;
+            }
+
+            // The moov may run on past the head: its mvhd comes first.
+            if (boxType == "moov")
+            {
+                return TryFindBox(head, offset + headerSize, head.Length, "mvhd", out var mvhd) && ReadVersionedDuration(head, mvhd) > 0;
+            }
+
+            if (size < headerSize || offset + size > head.Length)
+            {
+                return false;
+            }
+            offset += (int)size;
+        }
+
+        return false;
+    }
+
     private readonly record struct Box(int Offset, int HeaderSize, int Size)
     {
         public int ContentStart => Offset + HeaderSize;
@@ -136,6 +175,16 @@ public static class Mp4DurationPatcher
         var version = buffer[content];
         var timescaleOffset = content + (version == 1 ? 20 : 12);
         return BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(timescaleOffset, 4));
+    }
+
+    private static ulong ReadVersionedDuration(byte[] buffer, Box box)
+    {
+        var content = box.ContentStart;
+        if (buffer[content] == 1)
+        {
+            return content + 32 <= box.End ? BinaryPrimitives.ReadUInt64BigEndian(buffer.AsSpan(content + 24, 8)) : 0;
+        }
+        return content + 20 <= box.End ? BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(content + 16, 4)) : 0;
     }
 
     private static bool PatchVersionedDuration(byte[] buffer, Box box, double durationSeconds)

@@ -9,6 +9,8 @@ public class HttpResponseStream : Stream
 {
     private readonly HttpResponseMessage _response;
     private readonly Stream _responseStream;
+    /// <summary>Bytes <see cref="PeekAsync"/> read, which the reads after it return first.</summary>
+    private ReadOnlyMemory<byte> _peeked = ReadOnlyMemory<byte>.Empty;
 
     private HttpResponseStream(HttpResponseMessage response, Stream responseStream)
     {
@@ -30,6 +32,37 @@ public class HttpResponseStream : Stream
     /// Size of the body as announced by the server, null when it did not say.
     /// </summary>
     public long? ContentLength => _response.Content.Headers.ContentLength;
+
+    /// <summary>
+    /// The body's first <paramref name="count"/> bytes (fewer when it is shorter), before anything is read:
+    /// the reads after it still return them.
+    /// </summary>
+    public async Task<byte[]> PeekAsync(int count, CancellationToken cancellationToken = default)
+    {
+        var buffer = new byte[count];
+        var read = 0;
+        while (read < count)
+        {
+            var got = await _responseStream.ReadAsync(buffer.AsMemory(read), cancellationToken);
+            if (got == 0)
+            {
+                break;
+            }
+            read += got;
+        }
+        var head = buffer[..read];
+        _peeked = head;
+        return head;
+    }
+
+    /// <summary>Copies what <see cref="PeekAsync"/> held into <paramref name="buffer"/>; 0 once none is left.</summary>
+    private int TakePeeked(Span<byte> buffer)
+    {
+        var n = Math.Min(buffer.Length, _peeked.Length);
+        _peeked.Span[..n].CopyTo(buffer);
+        _peeked = _peeked[n..];
+        return n;
+    }
 
     protected override void Dispose(bool disposing)
     {
@@ -61,10 +94,21 @@ public class HttpResponseStream : Stream
 
     public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
+        if (!_peeked.IsEmpty && buffer.Length > 0)
+        {
+            return ValueTask.FromResult(TakePeeked(buffer.Span));
+        }
         return _responseStream.ReadAsync(buffer, cancellationToken);
     }
 
-    public override int Read(byte[] buffer, int offset, int count) => _responseStream.Read(buffer, offset, count);
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        if (!_peeked.IsEmpty && count > 0)
+        {
+            return TakePeeked(buffer.AsSpan(offset, count));
+        }
+        return _responseStream.Read(buffer, offset, count);
+    }
 
     public override long Seek(long offset, SeekOrigin origin) => _responseStream.Seek(offset, origin);
 

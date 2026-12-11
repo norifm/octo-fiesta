@@ -68,6 +68,26 @@ public class Mp4DurationPatcherTests
         }
     }
 
+    [Theory]
+    [InlineData(0, 0u, false)]           // Tidal's fMP4: moov says 0
+    [InlineData(0, 300_000u, true)]      // YouTube's, through octo-ytmusic
+    [InlineData(1, 300_000u, true)]
+    public void StatesDuration_ReadsTheMvhd_ThoughTheMoovRunsPastTheHead(byte version, uint duration, bool states)
+    {
+        var ftyp = Box("ftyp", new byte[] { 0x69, 0x73, 0x6F, 0x6D });
+        // A cover after the mvhd makes the moov far longer than the head read.
+        var moov = Box("moov", Concat(Mvhd(version, MovieTimescale, duration), Box("udta", new byte[300_000])));
+        var head = Concat(ftyp, moov)[..4096];
+        Assert.Equal(states, Mp4DurationPatcher.StatesDuration(head));
+    }
+
+    [Fact]
+    public void StatesDuration_HeadEndingBeforeTheMvhd_IsFalse()
+    {
+        var file = Concat(Box("ftyp", new byte[] { 0x69, 0x73, 0x6F, 0x6D }), Box("moov", Mvhd(0, MovieTimescale, 300_000)));
+        Assert.False(Mp4DurationPatcher.StatesDuration(file[..30]));
+    }
+
     // --- minimal fMP4 builder ----------------------------------------------------------------
     // Layout: ftyp + moov{ mvhd, trak{ tkhd, mdia{ mdhd } } } — enough for the patcher's walk.
 

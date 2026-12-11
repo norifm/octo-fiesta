@@ -185,6 +185,9 @@ public class SquidWTFDownloadService : BaseDownloadService
 
     #region Tidal Download
 
+    /// <summary>Bytes read first from a single-file track for its moov/mvhd, which comes before its cover.</summary>
+    private const int Mp4HeadBytes = 4096;
+
     private async Task<DownloadResult> DownloadTrackTidalAsync(string trackId, Song song, CancellationToken cancellationToken)
     {
         var requestedQuality = SquidWTFQuality.TidalQuality(_squidWTFSettings.Quality);
@@ -218,7 +221,12 @@ public class SquidWTFDownloadService : BaseDownloadService
 
         // fMP4 (FLAC-in-MP4 DASH) assembles into a file whose moov duration is 0; pass the
         // known duration so it can be patched, otherwise scanners report 0:00. (see #251)
-        var mp4Duration = extension == ".m4a"
+        // A single file stating its own length (YouTube's, through octo-ytmusic) needs no patch,
+        // which leaves it free to stream while it downloads.
+        var mp4 = extension == ".m4a";
+        var statesDuration = mp4 && downloadStream is HttpResponseStream single
+            && Mp4DurationPatcher.StatesDuration(await single.PeekAsync(Mp4HeadBytes, cancellationToken));
+        var mp4Duration = mp4 && !statesDuration
             ? manifest.DurationSeconds ?? (double?)song.Duration
             : null;
 
