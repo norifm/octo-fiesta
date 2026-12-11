@@ -86,6 +86,13 @@ public partial class SubsonicModelMapper
         {
             if (!localArtistKeys.Contains(StringNormalizer.CreateArtistComparisonKey(artist.Name)))
             {
+                // SquidWTF's count is only how many of the search's own albums are theirs,
+                // which reads as the size of their catalogue; leave it unknown instead.
+                if (artist.ExternalProvider == "squidwtf")
+                {
+                    artist.AlbumCount = null;
+                }
+
                 merged.MergedArtists.Add(isJson
                     ? _responseBuilder.ConvertArtistToJson(artist)
                     : _responseBuilder.ConvertArtistToXml(artist, ns));
