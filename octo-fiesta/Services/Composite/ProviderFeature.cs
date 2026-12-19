@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using octo_fiesta.Models.Settings;
 using octo_fiesta.Services.AppleMusic;
+using octo_fiesta.Services.Common;
 using octo_fiesta.Services.Deezer;
 using octo_fiesta.Services.GDStudio;
 using octo_fiesta.Services.Qobuz;
@@ -53,12 +54,9 @@ public static class ProviderFeature
         var requested = SubsonicSettings.ParseMusicServices(
             configuration["Subsonic:MusicServices"] ?? configuration["Subsonic:MusicService"], out var unknown);
         if (unknown.Count > 0) throw new InvalidOperationException($"Unknown MUSIC_SERVICE entries: {string.Join(", ", unknown)}");
-        if (requested is [MusicService.AppleMusic])
-        {
-            AppleMusicRegistration.AddAppleMusicAsPrimary(services, configuration.GetValue("Subsonic:EnableExternalPlaylists", true));
-            return true;
-        }
-        if (requested.Count == 1 && requested[0] != MusicService.GDStudio) return false;
+        // One provider is upstream's registration, unless a configured alacarte joins it as a second one
+        var alacarte = IsAlacarteConfigured(configuration);
+        if (requested is [var only] && only != MusicService.GDStudio && (only == MusicService.AppleMusic || !alacarte)) return false;
 
         var warnings = new List<string>();
         var active = requested.Where(service =>
@@ -69,7 +67,7 @@ public static class ProviderFeature
             return false;
         }).ToList();
         // Preserve the existing alacarte opt-in even when other providers are listed explicitly.
-        if (!active.Contains(MusicService.AppleMusic) && AppleMusicRegistration.IsConfigured(configuration))
+        if (!active.Contains(MusicService.AppleMusic) && alacarte)
             active.Add(MusicService.AppleMusic);
         if (active.Count == 0) throw new InvalidOperationException("No usable MUSIC_SERVICE configured. " + string.Join("; ", warnings));
 
@@ -87,7 +85,7 @@ public static class ProviderFeature
                     services.AddSingleton<ITidalApi, TidalOfficialApi>();
                     break;
                 case MusicService.YouTubeMusic: services.AddSingleton<YouTubeMusicClient>(); break;
-                case MusicService.AppleMusic: AppleMusicRegistration.AddClient(services); break;
+                case MusicService.AppleMusic: services.AddSingleton<AlacarteClient>(); break;
                 case MusicService.GDStudio:
                     services.AddOptions<GDStudioSettings>().Validate(s =>
                         s.Sources.Length > 0 && s.TimeoutSeconds > 0 && s.TimeoutSeconds <= 120
@@ -108,8 +106,12 @@ public static class ProviderFeature
             services.AddSingleton(typeof(IMusicMetadataService), sp => sp.GetRequiredService(provider.Metadata));
             services.AddSingleton(typeof(IDownloadService), sp => sp.GetRequiredService(provider.Download));
         }
+        // Every provider's answers are kept a while, as upstream does for a single provider
+        var cacheMinutes = configuration.GetValue("Subsonic:MetadataCacheMinutes", new SubsonicSettings().MetadataCacheMinutes);
+        IMusicMetadataService Cached(IMusicMetadataService provider) =>
+            cacheMinutes > 0 ? new CachedMetadataService(provider, TimeSpan.FromMinutes(cacheMinutes)) : provider;
         services.AddSingleton<IMusicMetadataService>(sp => new CompositeMetadataService(
-            providers.Select(p => (p.Key, (IMusicMetadataService)sp.GetRequiredService(p.Metadata))).ToList(),
+            providers.Select(p => (p.Key, Cached((IMusicMetadataService)sp.GetRequiredService(p.Metadata)))).ToList(),
             sp.GetRequiredService<ILogger<CompositeMetadataService>>()));
         services.AddSingleton<IDownloadService>(sp => new CompositeDownloadService(
             providers.Select(p => (p.Key, (IDownloadService)sp.GetRequiredService(p.Download))).ToList()));
@@ -130,10 +132,15 @@ public static class ProviderFeature
             MusicService.Yandex when !Has("Yandex:OAuthToken") => "Yandex__OAuthToken is not set",
             MusicService.Tidal when !Has("Tidal:HifiApiUrl") && !Has("Tidal:AccessToken") && !Has("Tidal:RefreshToken")
                 && !File.Exists(config["Tidal:TokenStore"] ?? "./tidal-tokens.json") => "no Tidal tokens configured",
-            MusicService.AppleMusic when !AppleMusicRegistration.IsConfigured(config) => "alacarte credentials are not set",
+            MusicService.AppleMusic when !IsAlacarteConfigured(config) => "alacarte credentials are not set",
             _ => null
         };
     }
+
+    /// <summary>An alacarte instance to reach: Apple Music then joins whichever provider is configured.</summary>
+    private static bool IsAlacarteConfigured(IConfiguration configuration) =>
+        !string.IsNullOrWhiteSpace(configuration["AppleMusic:AlacarteUrl"])
+        && !string.IsNullOrWhiteSpace(configuration["AppleMusic:ApiToken"]);
 
     private static (string Key, Type Metadata, Type Download) Descriptor(MusicService service) => service switch
     {

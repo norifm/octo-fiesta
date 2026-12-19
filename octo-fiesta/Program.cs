@@ -213,7 +213,6 @@ if (subsonicSettings.MetadataCacheMinutes > 0)
 // Read by the Deezer services and validator, whichever role Deezer has
 builder.Services.AddSingleton<DeezerAccount>();
 
-if (!composedProviders) octo_fiesta.Services.AppleMusic.AppleMusicRegistration.AddAlongsideIfConfigured(builder.Services, builder.Configuration, enableExternalPlaylists); // fork
 // Startup validation - register validators
 builder.Services.AddSingleton<IStartupValidator, SubsonicStartupValidator>();
 builder.Services.AddSingleton<IStartupValidator, DeezerStartupValidator>();

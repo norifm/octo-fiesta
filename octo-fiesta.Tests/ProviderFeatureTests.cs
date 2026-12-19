@@ -6,7 +6,9 @@ using octo_fiesta.Models.Settings;
 using octo_fiesta.Services;
 using octo_fiesta.Services.AppleMusic;
 using octo_fiesta.Services.Composite;
+using octo_fiesta.Services.Common;
 using octo_fiesta.Services.Local;
+using octo_fiesta.Services.Tidal;
 
 namespace octo_fiesta.Tests;
 
@@ -29,14 +31,41 @@ public class ProviderFeatureTests
     }
 
     [Fact]
-    public void AppleMusicAlone_IsTheOnlyProvider()
+    public void AppleMusicAlone_UsesUpstreamsRegistration()
     {
-        var services = new ServiceCollection();
+        var config = Config(("Subsonic:MusicService", "AppleMusic"),
+            ("AppleMusic:AlacarteUrl", "http://localhost:7373"), ("AppleMusic:ApiToken", "test"));
+        Assert.False(ProviderFeature.TryRegister(new ServiceCollection(), config));
+    }
 
-        Assert.True(ProviderFeature.TryRegister(services, Config(("Subsonic:MusicService", "AppleMusic"))));
-
-        Assert.Equal(typeof(octo_fiesta.Services.AppleMusic.AppleMusicMetadataService),
-            services.Last(d => d.ServiceType == typeof(octo_fiesta.Services.IMusicMetadataService)).ImplementationType);
+    [Fact]
+    public void SingleProvider_WithConfiguredAlacarte_GetsAppleMusicNextToIt()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "octo-provider-" + Guid.NewGuid());
+        try
+        {
+            var config = Config(("Subsonic:MusicService", "Tidal"), ("Tidal:HifiApiUrl", "http://localhost:8090"),
+                ("Library:DownloadPath", root),
+                ("AppleMusic:AlacarteUrl", "http://localhost:7373"), ("AppleMusic:ApiToken", "test"));
+            var services = new ServiceCollection();
+            services.AddLogging(); services.AddHttpClient();
+            services.AddSingleton(config);
+            services.AddSingleton<ILocalLibraryService>(new Mock<ILocalLibraryService>().Object);
+            services.Configure<SubsonicSettings>(config.GetSection("Subsonic"));
+            services.Configure<TidalSettings>(config.GetSection("Tidal"));
+            services.Configure<AppleMusicSettings>(config.GetSection("AppleMusic"));
+            ProviderFeature.Configure(services, config);
+            Assert.True(ProviderFeature.TryRegister(services, config));
+            using var sp = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
+            var metadata = Assert.IsType<CompositeMetadataService>(sp.GetRequiredService<IMusicMetadataService>());
+            Assert.Equal(["tidal", "applemusic"], metadata.Providers.Select(p => p.Key).ToArray());
+            // Kept a while, as upstream keeps a single provider's answers
+            Assert.All(metadata.Providers, p => Assert.IsType<CachedMetadataService>(p.Service));
+            Assert.IsType<TidalHifiApi>(sp.GetRequiredService<ITidalApi>());
+            var download = Assert.IsType<CompositeDownloadService>(sp.GetRequiredService<IDownloadService>());
+            Assert.Equal(["tidal", "applemusic"], download.Providers.Select(p => p.Key).ToArray());
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
     [Theory]

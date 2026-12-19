@@ -32,7 +32,6 @@ public static class ForkFeatures
             })
             .SetHandlerLifetime(Timeout.InfiniteTimeSpan);
 
-        services.Configure<AppleMusicSettings>(configuration.GetSection("AppleMusic"));
         services.Configure<ExternalCoverSettings>(configuration.GetSection("ExternalCover"));
         services.AddSingleton<ExternalAlbumMergeCache>();
         services.AddSingleton<ICoverArtTransformer, CoverArtTransformer>();
