@@ -54,15 +54,15 @@ public class SubsonicControllerStreamForkTests
         var localLibraryServiceMock = new Mock<ILocalLibraryService>();
         localLibraryServiceMock
             .Setup(x => x.ParseSongId(It.IsAny<string>()))
-            .Returns((true, "squidwtf", "123"));
+            .Returns((true, "tidal", "123"));
         // The upload to Navidrome finished: the library owns a tagged copy
         localLibraryServiceMock
-            .Setup(x => x.GetLocalIdForExternalSongAsync("squidwtf", "123"))
+            .Setup(x => x.GetLocalIdForExternalSongAsync("tidal", "123"))
             .ReturnsAsync("nd-1");
 
         var downloadServiceMock = new Mock<IDownloadService>();
         downloadServiceMock
-            .Setup(x => x.OpenStreamedCopy("squidwtf", "123"))
+            .Setup(x => x.OpenStreamedCopy("tidal", "123"))
             .Returns(((Stream)new MemoryStream([1, 2, 3]), "song.m4a"));
 
         var controller = CreateController(localLibraryServiceMock, new Mock<IMusicMetadataService>(), downloadServiceMock,

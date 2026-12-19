@@ -21,7 +21,7 @@ AppleMusic__DownloadPath=/music/apple
 Qobuz__DownloadPath=/music/qobuz
 ```
 
-The supplied Compose file maps `APPLE_MUSIC_DOWNLOAD_PATH`, `QOBUZ_DOWNLOAD_PATH`, `DEEZER_DOWNLOAD_PATH`, `TIDAL_DOWNLOAD_PATH`, `YANDEX_DOWNLOAD_PATH`, `SQUIDWTF_DOWNLOAD_PATH`, and `GDSTUDIO_DOWNLOAD_PATH` from `.env` into the corresponding container settings. An arbitrary `AppleMusic__DownloadPath` entry in Compose's `.env` is not automatically passed into a container.
+The supplied Compose file maps `APPLE_MUSIC_DOWNLOAD_PATH`, `QOBUZ_DOWNLOAD_PATH`, `DEEZER_DOWNLOAD_PATH`, `TIDAL_DOWNLOAD_PATH`, `YANDEX_DOWNLOAD_PATH`, and `GDSTUDIO_DOWNLOAD_PATH` from `.env` into the corresponding container settings. An arbitrary `AppleMusic__DownloadPath` entry in Compose's `.env` is not automatically passed into a container.
 
 For example, set `APPLE_MUSIC_DOWNLOAD_PATH=/music/apple` and add a mount to the service:
 
