@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using octo_fiesta.Models.Domain;
 using octo_fiesta.Models.Search;
+using octo_fiesta.Models.Subsonic;
 using octo_fiesta.Services;
 using octo_fiesta.Services.Composite;
 using Xunit;
@@ -83,6 +84,36 @@ public class CompositeResilienceTests
         var composite = Composite(TimeSpan.FromSeconds(1), ("qobuz", provider.Object));
         Assert.Equal("https://example.test/cover", await composite.GetAlbumCoverUrlAsync("qobuz", "1"));
         provider.Verify(p => p.GetAlbumAsync(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RadiosAndSimilarArtists_RouteToTheirProvider()
+    {
+        var tidal = new Mock<IMusicMetadataService>();
+        var apple = new Mock<IMusicMetadataService>();
+        apple.Setup(p => p.GetSongRadioAsync("applemusic", "1", 10)).ReturnsAsync([Track("applemusic", "2")]);
+        apple.Setup(p => p.GetSimilarArtistsAsync("applemusic", "3", 5)).ReturnsAsync([new Artist { Name = "Air" }]);
+        var composite = Composite(TimeSpan.FromSeconds(1), ("tidal", tidal.Object), ("applemusic", apple.Object));
+
+        Assert.Equal("2", Assert.Single(await composite.GetSongRadioAsync("applemusic", "1", 10)).ExternalId);
+        Assert.Equal("Air", Assert.Single(await composite.GetSimilarArtistsAsync("applemusic", "3", 5)).Name);
+        tidal.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task BarcodeAndLink_AreAnsweredByTheFirstProviderThatKnowsThem()
+    {
+        var link = new Uri("https://music.apple.com/fr/playlist/mix/pl.u-abc");
+        var tidal = new Mock<IMusicMetadataService>();
+        tidal.Setup(p => p.GetAlbumByBarcodeAsync("123")).ThrowsAsync(new HttpRequestException("offline"));
+        tidal.Setup(p => p.GetPlaylistByUrlAsync(link)).ReturnsAsync((ExternalPlaylist?)null);
+        var apple = new Mock<IMusicMetadataService>();
+        apple.Setup(p => p.GetAlbumByBarcodeAsync("123")).ReturnsAsync(new Album { Title = "Discovery" });
+        apple.Setup(p => p.GetPlaylistByUrlAsync(link)).ReturnsAsync(new ExternalPlaylist { Name = "Mix" });
+        var composite = Composite(TimeSpan.FromSeconds(1), ("tidal", tidal.Object), ("applemusic", apple.Object));
+
+        Assert.Equal("Discovery", (await composite.GetAlbumByBarcodeAsync("123"))?.Title);
+        Assert.Equal("Mix", (await composite.GetPlaylistByUrlAsync(link))?.Name);
     }
 
     [Fact]

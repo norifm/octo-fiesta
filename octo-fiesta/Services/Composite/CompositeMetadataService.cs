@@ -110,4 +110,29 @@ public class CompositeMetadataService : IMusicMetadataService
 
     public Task<List<Song>> GetPlaylistTracksAsync(string externalProvider, string externalId)
         => Route(externalProvider, s => s.GetPlaylistTracksAsync(externalProvider, externalId), new List<Song>());
+
+    public Task<List<Artist>> GetSimilarArtistsAsync(string externalProvider, string externalId, int limit)
+        => Route(externalProvider, s => s.GetSimilarArtistsAsync(externalProvider, externalId, limit), new List<Artist>());
+
+    public Task<List<Song>> GetSongRadioAsync(string externalProvider, string externalId, int limit)
+        => Route(externalProvider, s => s.GetSongRadioAsync(externalProvider, externalId, limit), new List<Song>());
+
+    public Task<List<Song>> GetArtistRadioAsync(string externalProvider, string externalId, int limit)
+        => Route(externalProvider, s => s.GetArtistRadioAsync(externalProvider, externalId, limit), new List<Song>());
+
+    // Nothing in a barcode or a link names the provider: the first one that knows it answers, in list order
+    public Task<Album?> GetAlbumByBarcodeAsync(string barcode)
+        => FirstAsync(s => s.GetAlbumByBarcodeAsync(barcode));
+
+    public Task<ExternalPlaylist?> GetPlaylistByUrlAsync(Uri link)
+        => FirstAsync(s => s.GetPlaylistByUrlAsync(link));
+
+    private async Task<T?> FirstAsync<T>(Func<IMusicMetadataService, Task<T?>> call) where T : class
+    {
+        foreach (var (key, service) in Providers)
+        {
+            if (await Guard(key, () => call(service), null) is { } found) return found;
+        }
+        return null;
+    }
 }
