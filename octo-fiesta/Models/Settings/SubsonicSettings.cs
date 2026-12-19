@@ -76,6 +76,28 @@ public enum CoverArtSize
 }
 
 /// <summary>
+/// Where the similar songs of an instant mix or a radio come from
+/// </summary>
+public enum SimilarSongsMode
+{
+    /// <summary>
+    /// The library's songs and the provider's radio, one after the other (default behavior)
+    /// </summary>
+    Mixed,
+
+    /// <summary>
+    /// The provider's radio alone, in its own order. The library's songs are only used when the
+    /// provider has no radio
+    /// </summary>
+    Provider,
+
+    /// <summary>
+    /// The library's songs alone, as the Subsonic server gives them
+    /// </summary>
+    Library
+}
+
+/// <summary>
 /// Storage mode for downloaded tracks
 /// </summary>
 public enum StorageMode
@@ -108,12 +130,6 @@ public enum MusicService
     Qobuz,
     
     /// <summary>
-    /// SquidWTF music service (supports Qobuz and Tidal backends)
-    /// DEPRECATED: upstream squid.wtf music services are down; may be removed in a future release
-    /// </summary>
-    SquidWTF,
-
-    /// <summary>
     /// Yandex music service
     /// </summary>
     Yandex,
@@ -124,9 +140,14 @@ public enum MusicService
     Tidal,
 
     /// <summary>
-    /// Apple Music through an alacarte instance (see AppleMusicSettings)
+    /// Apple Music, through an alacarte instance
     /// </summary>
     AppleMusic,
+
+    /// <summary>
+    /// YouTube Music, without an account
+    /// </summary>
+    YouTubeMusic,
 
     /// <summary>GD Studio aggregator.</summary>
     GDStudio
@@ -187,6 +208,21 @@ public partial class SubsonicSettings
     public const int MaxConcurrentDownloadsLimit = 5;
 
     /// <summary>
+    /// Seconds to wait between two background downloads, such as the rest of an album, a quality
+    /// upgrade, a starred album or a playlist (default: 0, no pause). The track being played
+    /// never waits for it.
+    /// Environment variable: BACKGROUND_DOWNLOAD_PAUSE
+    /// </summary>
+    public int BackgroundDownloadPause { get; set; }
+
+    /// <summary>
+    /// Most background downloads started in an hour (default: 0, no limit). The track being
+    /// played is not counted and never waits for it.
+    /// Environment variable: BACKGROUND_DOWNLOADS_PER_HOUR
+    /// </summary>
+    public int BackgroundDownloadsPerHour { get; set; }
+
+    /// <summary>
     /// Size of the covers served for external albums and songs (default: Display)
     /// Environment variable: COVER_ART_SIZE
     /// Values: "Display" (500-640 px), "Large" (the provider's largest image)
@@ -195,11 +231,11 @@ public partial class SubsonicSettings
     public CoverArtSize CoverArtSize { get; set; } = CoverArtSize.Display;
     
     /// <summary>
-    /// Music service to use (default: Deezer)
+    /// Music service to use (default: YouTubeMusic)
     /// Environment variable: MUSIC_SERVICE
-    /// Values: "Deezer", "Qobuz", "Tidal", "Yandex", "SquidWTF" (deprecated)
+    /// Values: "Deezer", "Qobuz", "Tidal", "Yandex", "AppleMusic", "YouTubeMusic"
     /// </summary>
-    public MusicService MusicService { get; set; } = MusicService.Deezer;
+    public MusicService MusicService { get; set; } = MusicService.YouTubeMusic;
     
     /// <summary>
     /// Storage mode for downloaded files (default: Permanent)
@@ -306,9 +342,24 @@ public partial class SubsonicSettings
 
     /// <summary>
     /// Look up each downloaded track on MusicBrainz and write its recording and release ids
-    /// in the tags (default: false). MusicBrainz allows one request per second, so each track
-    /// takes about a second longer to be written.
+    /// in the tags (default: false). A track its provider gives no ISRC for gets the one of the
+    /// recording found by its title, artist and duration. MusicBrainz allows one request per
+    /// second, so each track takes about a second longer to be written.
     /// Environment variable: MUSICBRAINZ_LOOKUP
     /// </summary>
     public bool MusicBrainzLookup { get; set; } = false;
+
+    /// <summary>
+    /// Where the similar songs clients ask for when they start an instant mix or a radio come
+    /// from (default: Mixed). Each song played from the provider's radio is downloaded.
+    /// Environment variable: SIMILAR_SONGS_MODE
+    /// Values: "Mixed", "Provider", "Library"
+    /// </summary>
+    public SimilarSongsMode SimilarSongsMode { get; set; } = SimilarSongsMode.Mixed;
+
+    /// <summary>
+    /// Add the provider's similar artists to the similar artists of an artist page (default: true)
+    /// Environment variable: EXTERNAL_SIMILAR_ARTISTS
+    /// </summary>
+    public bool ExternalSimilarArtists { get; set; } = true;
 }

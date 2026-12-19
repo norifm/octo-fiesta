@@ -15,21 +15,27 @@ public partial class SubsonicResponseBuilder
     {
         if (format == "json")
         {
-            return CreateJsonResponse(new 
-            { 
-                status = "ok", 
+            var artistJson = new Dictionary<string, object?>
+            {
+                ["id"] = artist.Id,
+                ["name"] = artist.Name,
+                ["coverArt"] = artist.Id,
+                ["albumCount"] = ownedAlbums.Count + albums.Count,
+                ["artistImageUrl"] = artist.ImageUrl,
+                ["album"] = ownedAlbums.Select(a => ConvertSubsonicJsonElement(a, true))
+                    .Concat(albums.Select(a => ConvertAlbumToJson(a)))
+                    .ToList()
+            };
+            if (artist.Starred != null)
+            {
+                artistJson["starred"] = artist.Starred;
+            }
+
+            return CreateJsonResponse(new
+            {
+                status = "ok",
                 version = SubsonicVersion,
-                artist = new
-                {
-                    id = artist.Id,
-                    name = artist.Name,
-                    coverArt = artist.Id,
-                    albumCount = ownedAlbums.Count + albums.Count,
-                    artistImageUrl = artist.ImageUrl,
-                    album = ownedAlbums.Select(a => ConvertSubsonicJsonElement(a, true))
-                        .Concat(albums.Select(a => ConvertAlbumToJson(a)))
-                        .ToList()
-                }
+                artist = artistJson
             });
         }
         
@@ -43,6 +49,7 @@ public partial class SubsonicResponseBuilder
                     new XAttribute("name", artist.Name),
                     new XAttribute("coverArt", artist.Id),
                     new XAttribute("albumCount", ownedAlbums.Count + albums.Count),
+                    artist.Starred == null ? null : new XAttribute("starred", artist.Starred),
                     ownedAlbums.Select(a => ConvertJsonAlbumToXml(a, ns)),
                     albums.Select(a => ConvertAlbumToXml(a, ns))
                 )

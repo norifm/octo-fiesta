@@ -143,7 +143,7 @@ public partial class LocalLibraryService : ILocalLibraryService
             TrackInfo external;
             if (mapping != null)
             {
-                external = new TrackInfo(mapping.Title, mapping.Artist);
+                external = new TrackInfo(mapping.Title, mapping.Artist, Isrc: mapping.Isrc);
             }
             else if (!_subsonicSettings.ReuseLibraryTracks)
             {
@@ -284,6 +284,7 @@ public partial class LocalLibraryService : ILocalLibraryService
                 Title = song.Title,
                 Artist = song.Artist,
                 Album = song.Album,
+                Isrc = string.IsNullOrWhiteSpace(song.Isrc) ? null : song.Isrc,
                 DownloadedAt = DateTime.UtcNow,
                 DownloadedQuality = downloadedQuality
             };
@@ -339,9 +340,17 @@ public partial class LocalLibraryService : ILocalLibraryService
             mapping = null;
         }
 
+        // A retag gives the track a new id in Navidrome, so the cached one is checked first
         if (!string.IsNullOrEmpty(mapping?.LocalSubsonicId))
         {
-            return mapping.LocalSubsonicId;
+            var (lookup, _) = await GetLibrarySongAsync(mapping.LocalSubsonicId);
+            if (lookup != LibrarySongLookup.Missing)
+            {
+                return mapping.LocalSubsonicId;
+            }
+
+            _logger.LogInformation("Local song {LocalId} for {Provider}:{ExternalId} is gone from the library, looking it up again",
+                mapping.LocalSubsonicId, externalProvider, externalId);
         }
 
         string? matchedId = null;
@@ -399,30 +408,35 @@ public partial class LocalLibraryService : ILocalLibraryService
             return File.Exists(resolved.LocalPath) ? resolved : null;
         }
 
-        // A library built by earlier versions carries no LocalSubsonicId at all, so fall back
-        // to matching on tags.
-        var unresolved = mappings.Values
-            .Where(m => string.IsNullOrEmpty(m.LocalSubsonicId))
-            .ToList();
-
-        if (unresolved.Count == 0)
-        {
-            _localIdsWithoutMapping.TryAdd(localSubsonicId, 0);
-            return null;
-        }
-
-        var tags = await GetLibrarySongTagsAsync(localSubsonicId);
-        if (tags == null)
+        var (lookup, song) = await GetLibrarySongAsync(localSubsonicId);
+        if (lookup != LibrarySongLookup.Found)
         {
             return null;
         }
 
-        var titleKey = StringNormalizer.CreateComparisonKey(tags.Value.Title);
-        var artistKey = StringNormalizer.CreateComparisonKey(tags.Value.Artist);
+        // The file a retag leaves in place still gives the mapping away by its path. A file
+        // moved by a tagger is found by its ISRC, then by its title and artist, among mappings
+        // whose file is gone. Mappings made by earlier versions carry no LocalSubsonicId and
+        // are matched the same way.
+        var path = ResolveMatchedSongFilePath(song);
+        var match = path == null ? null : mappings.Values.FirstOrDefault(m =>
+            string.Equals(Path.GetFullPath(m.LocalPath), Path.GetFullPath(path), StringComparison.Ordinal));
+        if (match == null)
+        {
+            var library = ReadTrackInfo(song);
+            var candidates = mappings.Values
+                .Where(m => string.IsNullOrEmpty(m.LocalSubsonicId) || (path != null && !File.Exists(m.LocalPath)))
+                .ToList();
+            match = candidates.FirstOrDefault(m => !string.IsNullOrEmpty(m.Isrc) &&
+                library.Isrcs.Any(i => string.Equals(i, m.Isrc, StringComparison.OrdinalIgnoreCase)));
 
-        var match = unresolved.FirstOrDefault(m =>
-            StringNormalizer.CreateComparisonKey(m.Title) == titleKey &&
-            StringNormalizer.CreateComparisonKey(m.Artist) == artistKey);
+            var titleKey = StringNormalizer.CreateComparisonKey(library.Title);
+            var artistKey = StringNormalizer.CreateComparisonKey(library.Artist);
+            match ??= string.IsNullOrEmpty(titleKey) || string.IsNullOrEmpty(artistKey) ? null : candidates
+                .FirstOrDefault(m =>
+                    StringNormalizer.CreateComparisonKey(m.Title) == titleKey &&
+                    StringNormalizer.CreateComparisonKey(m.Artist) == artistKey);
+        }
 
         if (match == null)
         {
@@ -436,6 +450,10 @@ public partial class LocalLibraryService : ILocalLibraryService
             if (mappings.TryGetValue($"{match.ExternalProvider}:{match.ExternalId}", out var mappingToUpdate))
             {
                 mappingToUpdate.LocalSubsonicId = localSubsonicId;
+                if (path != null)
+                {
+                    mappingToUpdate.LocalPath = path;
+                }
                 await SaveMappingsAsync(mappings);
             }
         }
@@ -450,7 +468,13 @@ public partial class LocalLibraryService : ILocalLibraryService
         return File.Exists(match.LocalPath) ? match : null;
     }
 
-    private async Task<(string Title, string Artist)?> GetLibrarySongTagsAsync(string localSubsonicId)
+    private enum LibrarySongLookup { Found, Missing, Unknown }
+
+    /// <summary>
+    /// Reads a song of the Subsonic library. Missing means the server answered that it does not
+    /// know the id; Unknown means it could not be asked.
+    /// </summary>
+    private async Task<(LibrarySongLookup Lookup, JsonElement Song)> GetLibrarySongAsync(string localSubsonicId)
     {
         try
         {
@@ -460,25 +484,45 @@ public partial class LocalLibraryService : ILocalLibraryService
             var response = await _httpClient.GetAsync(url);
             if (!response.IsSuccessStatusCode)
             {
-                return null;
+                return (LibrarySongLookup.Unknown, default);
             }
 
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            if (!doc.RootElement.TryGetProperty("subsonic-response", out var subsonicResponse) ||
-                !subsonicResponse.TryGetProperty("song", out var song))
+            if (!doc.RootElement.TryGetProperty("subsonic-response", out var subsonicResponse))
             {
-                return null;
+                return (LibrarySongLookup.Unknown, default);
             }
 
-            var title = song.TryGetProperty("title", out var titleEl) ? titleEl.GetString() : null;
-            var artist = song.TryGetProperty("artist", out var artistEl) ? artistEl.GetString() : null;
+            if (subsonicResponse.TryGetProperty("song", out var song))
+            {
+                return (LibrarySongLookup.Found, song.Clone());
+            }
 
-            return string.IsNullOrEmpty(title) || string.IsNullOrEmpty(artist) ? null : (title, artist);
+            var notFound = subsonicResponse.TryGetProperty("error", out var error)
+                && error.TryGetProperty("code", out var code) && code.TryGetInt32(out var value) && value == 70;
+            return (notFound ? LibrarySongLookup.Missing : LibrarySongLookup.Unknown, default);
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Could not read library tags for {LocalId}", localSubsonicId);
-            return null;
+            _logger.LogDebug(ex, "Could not read library song {LocalId}", localSubsonicId);
+            return (LibrarySongLookup.Unknown, default);
+        }
+    }
+
+    internal TimeSpan LocalIdPollInterval { get; init; } = TimeSpan.FromSeconds(15);
+
+    public async Task<string?> WaitForLocalIdAsync(string externalProvider, string externalId, TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (true)
+        {
+            var localId = await GetLocalIdForExternalSongAsync(externalProvider, externalId);
+            if (!string.IsNullOrEmpty(localId) || DateTime.UtcNow >= deadline)
+            {
+                return localId;
+            }
+
+            await Task.Delay(LocalIdPollInterval, cancellationToken);
         }
     }
 
@@ -527,7 +571,7 @@ public partial class LocalLibraryService : ILocalLibraryService
     /// Reads the tags of a Subsonic song element, including the OpenSubsonic "artists" and
     /// "isrc" arrays when the server provides them.
     /// </summary>
-    private static TrackInfo ReadTrackInfo(JsonElement song)
+    internal static TrackInfo ReadTrackInfo(JsonElement song)
     {
         string? GetString(string name) =>
             song.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
@@ -647,6 +691,10 @@ public partial class LocalLibraryService : ILocalLibraryService
                 var json = await File.ReadAllTextAsync(_mappingFilePath);
                 _mappings = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, LocalSongMapping>>(json) 
                             ?? new Dictionary<string, LocalSongMapping>();
+                if (MoveSquidWTFMappings(_mappings))
+                {
+                    await SaveMappingsAsync(_mappings);
+                }
             }
             else
             {
@@ -661,6 +709,32 @@ public partial class LocalLibraryService : ILocalLibraryService
         }
     }
 
+    /// <summary>
+    /// Tracks downloaded through the former SquidWTF provider kept their Tidal id, so they are
+    /// filed under Tidal, where they are looked for now. A quality only its Qobuz source
+    /// stored leaves the track where it is, since a Qobuz id would name another Tidal track.
+    /// </summary>
+    private static bool MoveSquidWTFMappings(Dictionary<string, LocalSongMapping> mappings)
+    {
+        string[] qobuzQualities = ["FLAC", "FLAC_24_96", "FLAC_24_192", "MP3_320"];
+        var moved = false;
+        foreach (var (key, mapping) in mappings.Where(m => m.Value.ExternalProvider == "squidwtf").ToList())
+        {
+            var tidalKey = $"tidal:{mapping.ExternalId}";
+            if (mapping.DownloadedQuality is null || qobuzQualities.Contains(mapping.DownloadedQuality) || mappings.ContainsKey(tidalKey))
+            {
+                continue;
+            }
+
+            mappings.Remove(key);
+            mapping.ExternalProvider = "tidal";
+            mappings[tidalKey] = mapping;
+            moved = true;
+        }
+
+        return moved;
+    }
+
     private async Task SaveMappingsAsync(Dictionary<string, LocalSongMapping> mappings)
     {
         _mappings = mappings;
@@ -671,7 +745,11 @@ public partial class LocalLibraryService : ILocalLibraryService
         await File.WriteAllTextAsync(_mappingFilePath, json);
     }
 
-    private async Task<bool> CheckUserIsAdminAsync(SubsonicCredentials? subsonicCredentials)
+    /// <summary>
+    /// Whether the user has admin rights, or null when the server could not tell, so that it is
+    /// asked again next time.
+    /// </summary>
+    private async Task<bool?> CheckUserIsAdminAsync(SubsonicCredentials? subsonicCredentials)
     {
         try
         {
@@ -684,7 +762,7 @@ public partial class LocalLibraryService : ILocalLibraryService
             var url = $"{_subsonicSettings.Url}/rest/getUser?f=json&username={Uri.EscapeDataString(subsonicCredentials!.Username)}{authQuery}";
             var response = await _httpClient.GetAsync(url);
             
-            if (!response.IsSuccessStatusCode) return false;
+            if (!response.IsSuccessStatusCode) return null;
             
             var content = await response.Content.ReadAsStringAsync();
             using var doc = JsonDocument.Parse(content);
@@ -706,7 +784,7 @@ public partial class LocalLibraryService : ILocalLibraryService
             _logger.LogWarning(ex, "Failed to check user admin rights");
         }
         
-        return false;
+        return null;
     }
 
     public async Task<List<(string PlaylistId, string PlaylistName)>> FindPlaylistsContainingSongAsync(string songId)
@@ -898,13 +976,18 @@ public partial class LocalLibraryService : ILocalLibraryService
 
     public void SetSubsonicCredentials(Dictionary<string, string> parameters)
     {
-        if (_subsonicUserCredentials != null) return;
-        
+        // A user without admin rights cannot scan the library, so the next user to come by
+        // takes their place, until an admin does.
+        var captured = _subsonicUserCredentials;
+        if (captured != null && _userIsAdmin != false) return;
+
         var credentials = SubsonicCredentials.TryFromDictionary(parameters);
-        
+        if (captured != null && (credentials == null || credentials.Username == captured.Username)) return;
+
         if (credentials != null)
         {
             _subsonicUserCredentials = credentials;
+            _userIsAdmin = null;
             _logger.LogInformation("Subsonic credentials captured for user '{User}'", credentials.Username);
         }
         else
@@ -1087,7 +1170,6 @@ public partial class LocalLibraryService : ILocalLibraryService
 
     private async Task<SubsonicCredentials?> ResolveAdminCapableCredentialsAsync()
     {
-        // Check admin rights on first call
         if (_adminIsAdmin == null)
         {
             _adminIsAdmin = await CheckUserIsAdminAsync(_subsonicAdminCredentials);
@@ -1125,6 +1207,7 @@ public class LocalSongMapping
     public string Title { get; set; } = string.Empty;
     public string Artist { get; set; } = string.Empty;
     public string Album { get; set; } = string.Empty;
+    public string? Isrc { get; set; }
     public DateTime DownloadedAt { get; set; }
     
     /// <summary>

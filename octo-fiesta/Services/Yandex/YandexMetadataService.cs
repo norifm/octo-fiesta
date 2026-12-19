@@ -214,6 +214,22 @@ public class YandexMetadataService : IMusicMetadataService
         return await GetAlbumsAsync(yandexAlbumIds);
     }
     
+    public async Task<List<Artist>> GetSimilarArtistsAsync(string externalProvider, string externalId, int limit)
+    {
+        if (externalProvider != ProviderName) return [];
+
+        var similar = await SendApiRequestAsync<YandexSimilarArtists>($"/artists/{externalId}/similar");
+        return similar?.SimilarArtists?.Where(a => a.Error is null).Take(limit).Select(MapYandexArtistToArtist).ToList() ?? [];
+    }
+
+    public async Task<List<Song>> GetSongRadioAsync(string externalProvider, string externalId, int limit)
+    {
+        if (externalProvider != ProviderName) return [];
+
+        var similar = await SendApiRequestAsync<YandexSimilarTracks>($"/tracks/{externalId}/similar");
+        return similar?.SimilarTracks?.Where(IsTrackAvailable).Take(limit).Select(track => MapYandexTrackToSong(track)).ToList() ?? [];
+    }
+
     /// <summary>
     /// Searches for playlists on Yandex Music
     /// </summary>
@@ -345,6 +361,7 @@ public class YandexMetadataService : IMusicMetadataService
             AlbumArtist = yandexAlbum?.Artists.FirstOrDefault()?.Name,
             Composer = null,
             Label = yandexAlbum?.Labels?.FirstOrDefault()?.Name,
+            Isrc = string.IsNullOrWhiteSpace(yandexTrack.Isrc) ? null : yandexTrack.Isrc,
             Artists = yandexTrack.Artists?.Select(a => new Artist
             {
                 Id = ArtistPrefix + a.Id,

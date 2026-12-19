@@ -29,12 +29,6 @@ public abstract partial class BaseDownloadService
 
     public partial record DownloadResult
     {
-        /// <summary>
-        /// Set when the provider already placed the file in the library itself (e.g. alacarte);
-        /// the stream is then ignored and the file is used where it is.
-        /// </summary>
-        public string? LibraryPath { get; init; }
-
         private System.Runtime.CompilerServices.StrongBox<string?>? _storedQuality;
 
         /// <summary>The quality of the file kept: the download's, or the existing file's (possibly unknown) when that one stayed.</summary>
@@ -99,34 +93,24 @@ public abstract partial class BaseDownloadService
     }
 
     /// <summary>
-    /// Stores a provider download: in place when the provider already put it in the library, through the
+    /// Stores a provider download that replaces no library file: through the
     /// Navidrome upload API when configured, else on disk (keeping the better of new and existing file).
     /// Returns the local path and, for uploads, the Navidrome song id.
     /// </summary>
     private async Task<(string LocalPath, string? NavidromeUploadId)> ForkSaveDownloadAsync(DownloadResult downloadResult,
-        Song song, bool isCache, string? upgradedPath, string? bitrateCandidate, Action<ProgressiveDownload>? onReadable,
+        Song song, bool isCache, string? bitrateCandidate, Action<ProgressiveDownload>? onReadable,
         CancellationToken cancellationToken)
     {
-        if (downloadResult.LibraryPath != null)
-        {
-            return (downloadResult.LibraryPath, null);
-        }
-
-        // Use the Navidrome upload API when enabled and we are not in cache mode and
-        // not currently performing a quality upgrade (which replaces the library file in place).
+        // Use the Navidrome upload API when enabled and we are not in cache mode and not replacing
+        // a file in place (a quality upgrade goes through upstream's path instead of this one).
         var uploadService = NavidromeUploadService;
         var useUploadApi = !isCache
-            && upgradedPath == null
             && bitrateCandidate == null
             && uploadService != null
             && uploadService.IsConfigured;
 
         await using (downloadResult.DownloadStream)
         {
-            if (upgradedPath != null)
-            {
-                return (await SaveDownloadStreamToFileAsync(downloadResult, song, isCache, cancellationToken, onReadable, upgradedPath), null);
-            }
             if (!useUploadApi)
             {
                 return (await ForkSaveDownloadStreamToFileAsync(downloadResult, song, isCache, cancellationToken, bitrateCandidate, onReadable), null);

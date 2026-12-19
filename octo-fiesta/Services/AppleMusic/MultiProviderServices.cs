@@ -21,7 +21,7 @@ public class MultiProviderMetadataService : IMusicMetadataService
     }
 
     private IMusicMetadataService For(string externalProvider) =>
-        externalProvider == AppleMusicMapper.Provider ? _appleMusic : _primary;
+        externalProvider == AppleMusicMetadataService.ProviderName ? _appleMusic : _primary;
 
     private static async Task<List<T>> BothAsync<T>(Task<List<T>> primary, Task<List<T>> appleMusic)
     {
@@ -93,7 +93,7 @@ public class MultiProviderDownloadService : IDownloadService
     }
 
     private IDownloadService For(string externalProvider) =>
-        externalProvider == AppleMusicMapper.Provider ? _appleMusic : _primary;
+        externalProvider == AppleMusicMetadataService.ProviderName ? _appleMusic : _primary;
 
     public Task<string> DownloadSongAsync(string externalProvider, string externalId, CancellationToken cancellationToken = default) =>
         For(externalProvider).DownloadSongAsync(externalProvider, externalId, cancellationToken);

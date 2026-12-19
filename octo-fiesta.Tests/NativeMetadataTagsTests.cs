@@ -68,6 +68,83 @@ public class NativeMetadataTagsTests
     }
 
     [Theory]
+    [InlineData(true, "1")]
+    [InlineData(false, "0")]
+    [InlineData(null, null)]
+    public async Task Mp3KeepsTheAdvisory(bool? advisory, string? expected)
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".mp3");
+        File.WriteAllBytes(path, Convert.FromBase64String(SilentMp3));
+        try
+        {
+            await new MetadataWriter().Write(path, new Song { Title = "Song", Artist = "Artist", Album = "Album", IsExplicit = advisory });
+            using var reread = TagLib.File.Create(path);
+            var id3 = Assert.IsType<TagLib.Id3v2.Tag>(reread.GetTag(TagLib.TagTypes.Id3v2));
+            Assert.Equal(expected, TagLib.Id3v2.UserTextInformationFrame.Get(id3, "ITUNESADVISORY", false)?.Text.Single());
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task Mp3KeepsTheIsrcInItsOwnFrame()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".mp3");
+        File.WriteAllBytes(path, Convert.FromBase64String(SilentMp3));
+        try
+        {
+            await new MetadataWriter().Write(path, new Song { Title = "Song", Artist = "Artist", Album = "Album", Isrc = "GBTEST000001" });
+            using var reread = TagLib.File.Create(path);
+            var id3 = Assert.IsType<TagLib.Id3v2.Tag>(reread.GetTag(TagLib.TagTypes.Id3v2));
+            Assert.Equal(new[] { "GBTEST000001" }, TagLib.Id3v2.TextInformationFrame.Get(id3, "TSRC", false)!.Text);
+            Assert.Null(reread.Tag.Comment);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task M4aKeepsTheIsrcInItsOwnBox()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".m4a");
+        File.WriteAllBytes(path, Convert.FromBase64String(SilentM4a));
+        try
+        {
+            await new MetadataWriter().Write(path, new Song { Title = "Song", Artist = "Artist", Album = "Album", Isrc = "GBTEST000001" });
+            using var reread = TagLib.File.Create(path);
+            var apple = Assert.IsType<TagLib.Mpeg4.AppleTag>(reread.GetTag(TagLib.TagTypes.Apple));
+            Assert.Equal("GBTEST000001", apple.GetDashBox("com.apple.iTunes", "ISRC"));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Theory]
+    [InlineData(true, (byte)1)]
+    [InlineData(false, (byte)0)]
+    [InlineData(null, null)]
+    public async Task M4aKeepsLabelBarcodeAdvisoryAndEveryArtist(bool? advisory, byte? expected)
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".m4a");
+        File.WriteAllBytes(path, Convert.FromBase64String(SilentM4a));
+        try
+        {
+            var song = SongWithTwoArtists();
+            song.Barcode = "0012345678901";
+            song.Label = "Label";
+            song.IsExplicit = advisory;
+            await new MetadataWriter().Write(path, song);
+
+            using var reread = TagLib.File.Create(path);
+            var apple = Assert.IsType<TagLib.Mpeg4.AppleTag>(reread.GetTag(TagLib.TagTypes.Apple));
+            Assert.Equal("0012345678901", apple.GetDashBox("com.apple.iTunes", "BARCODE"));
+            Assert.Equal("Label", apple.GetDashBox("com.apple.iTunes", "LABEL"));
+            Assert.Equal(new[] { "The Kid Laroi", "Justin Bieber" }, apple.GetDashBoxes("com.apple.iTunes", "ARTISTS"));
+            Assert.Equal(new[] { "The Kid Laroi, Justin Bieber" }, reread.Tag.Performers);
+            var rating = apple.DataBoxes("rtng").SingleOrDefault();
+            Assert.Equal(expected, rating?.Data.Data.Single());
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task MusicBrainzIdsAreWrittenOnlyWhenTheLookupIsOn(bool lookup)
@@ -103,10 +180,13 @@ public class NativeMetadataTagsTests
         finally { File.Delete(path); }
     }
 
-    private const string SilentFlac = "ZkxhQwAAACIBuQG5AAANAAANCsRA8AAAAbnl+CiEcM+L0UCXUFCB5jQfhAAADgYAAABmZm1wZWcAAAAA//h5CAABuFUAAACMQw==";
+    internal const string SilentFlac = "ZkxhQwAAACIBuQG5AAANAAANCsRA8AAAAbnl+CiEcM+L0UCXUFCB5jQfhAAADgYAAABmZm1wZWcAAAAA//h5CAABuFUAAACMQw==";
 
     // Three silent MPEG frames generated with ffmpeg
     private const string SilentMp3 = "/+MYxAAAAANIAAAAAExBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxDsAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxHYAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV";
+
+    // A 10 ms silent AAC in an MP4 container generated with ffmpeg
+    internal const string SilentM4a = "AAAAHGZ0eXBNNEEgAAACAE00QSBpc29taXNvMgAAAAhmcmVlAAAAEG1kYXQBGCAHARggBwAAAtZtb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAACgABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACJXRyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAACgAAAAAAAAAAAAAAAQEAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQAAAAoAAAQAAAEAAAAAAZ1tZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAB9AAAAEUFXEAAAAAAAtaGRscgAAAAAAAAAAc291bgAAAAAAAAAAAAAAAFNvdW5kSGFuZGxlcgAAAAFIbWluZgAAABBzbWhkAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAAEMc3RibAAAAGpzdHNkAAAAAAAAAAEAAABabXA0YQAAAAAAAAABAAAAAAAAAAAAAgAQAAAAAB9AAAAAAAA2ZXNkcwAAAAADgICAJQABAASAgIAXQBUAAAAAAB9AAAABzwWAgIAFFYhW5QAGgICAAQIAAAAgc3R0cwAAAAAAAAACAAAAAQAABAAAAAABAAAAUAAAABxzdHNjAAAAAAAAAAEAAAABAAAAAgAAAAEAAAAUc3RzegAAAAAAAAAEAAAAAgAAABRzdGNvAAAAAAAAAAEAAAAsAAAAGnNncGQBAAAAcm9sbAAAAAIAAAAB//8AAAAcc2JncAAAAAByb2xsAAAAAQAAAAIAAAABAAAAPXVkdGEAAAA1bWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAIaWxzdA==";
 
     private static Song SongWithTwoArtists() => new()
     {

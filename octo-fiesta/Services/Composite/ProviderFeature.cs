@@ -4,11 +4,11 @@ using octo_fiesta.Services.AppleMusic;
 using octo_fiesta.Services.Deezer;
 using octo_fiesta.Services.GDStudio;
 using octo_fiesta.Services.Qobuz;
-using octo_fiesta.Services.SquidWTF;
 using octo_fiesta.Services.Subsonic;
 using octo_fiesta.Services.Tidal;
 using octo_fiesta.Services.Validation;
 using octo_fiesta.Services.Yandex;
+using octo_fiesta.Services.YouTubeMusic;
 
 namespace octo_fiesta.Services.Composite;
 
@@ -78,14 +78,15 @@ public static class ProviderFeature
             switch (service)
             {
                 case MusicService.Qobuz: services.TryAddSingleton<QobuzBundleService>(); break;
+                case MusicService.Tidal when !string.IsNullOrWhiteSpace(configuration["Tidal:HifiApiUrl"]):
+                    services.AddSingleton<ITidalApi, TidalHifiApi>();
+                    break;
                 case MusicService.Tidal:
                     services.AddSingleton<TidalTokenStore>();
                     services.AddSingleton<TidalAuthService>();
+                    services.AddSingleton<ITidalApi, TidalOfficialApi>();
                     break;
-                case MusicService.SquidWTF:
-                    services.AddSingleton<SquidWTFInstanceManager>();
-                    services.AddSingleton<SquidWTFCaptchaSolver>();
-                    break;
+                case MusicService.YouTubeMusic: services.AddSingleton<YouTubeMusicClient>(); break;
                 case MusicService.AppleMusic: AppleMusicRegistration.AddClient(services); break;
                 case MusicService.GDStudio:
                     services.AddOptions<GDStudioSettings>().Validate(s =>
@@ -112,9 +113,7 @@ public static class ProviderFeature
             sp.GetRequiredService<ILogger<CompositeMetadataService>>()));
         services.AddSingleton<IDownloadService>(sp => new CompositeDownloadService(
             providers.Select(p => (p.Key, (IDownloadService)sp.GetRequiredService(p.Download))).ToList()));
-        if (configuration.GetValue("Subsonic:EnableExternalPlaylists", true) && active.Any(s =>
-            s is not (MusicService.GDStudio or MusicService.SquidWTF) ||
-            (s == MusicService.SquidWTF && string.Equals(configuration["SquidWTF:Source"], "Tidal", StringComparison.OrdinalIgnoreCase))))
+        if (configuration.GetValue("Subsonic:EnableExternalPlaylists", true) && active.Any(s => s != MusicService.GDStudio))
             services.AddSingleton<PlaylistSyncService>();
         if (warnings.Count > 0)
             services.AddSingleton<IHostedService>(sp => new ProviderWarnings(warnings, sp.GetRequiredService<ILogger<CompositeMetadataService>>()));
@@ -129,7 +128,7 @@ public static class ProviderFeature
             MusicService.Deezer when !Has("Deezer:Arl") && !Has("Deezer:ArlFallback") => "Deezer__Arl is not set",
             MusicService.Qobuz when !Has("Qobuz:UserId") || !Has("Qobuz:UserAuthToken") => "Qobuz credentials are not set",
             MusicService.Yandex when !Has("Yandex:OAuthToken") => "Yandex__OAuthToken is not set",
-            MusicService.Tidal when !Has("Tidal:AccessToken") && !Has("Tidal:RefreshToken")
+            MusicService.Tidal when !Has("Tidal:HifiApiUrl") && !Has("Tidal:AccessToken") && !Has("Tidal:RefreshToken")
                 && !File.Exists(config["Tidal:TokenStore"] ?? "./tidal-tokens.json") => "no Tidal tokens configured",
             MusicService.AppleMusic when !AppleMusicRegistration.IsConfigured(config) => "alacarte credentials are not set",
             _ => null
@@ -142,8 +141,8 @@ public static class ProviderFeature
         MusicService.Qobuz => ("qobuz", typeof(QobuzMetadataService), typeof(QobuzDownloadService)),
         MusicService.Tidal => ("tidal", typeof(TidalMetadataService), typeof(TidalDownloadService)),
         MusicService.Yandex => ("yandex", typeof(YandexMetadataService), typeof(YandexDownloadService)),
-        MusicService.SquidWTF => ("squidwtf", typeof(SquidWTFMetadataService), typeof(SquidWTFDownloadService)),
         MusicService.AppleMusic => ("applemusic", typeof(AppleMusicMetadataService), typeof(AppleMusicDownloadService)),
+        MusicService.YouTubeMusic => ("youtubemusic", typeof(YouTubeMusicMetadataService), typeof(YouTubeMusicDownloadService)),
         MusicService.GDStudio => ("gdstudio", typeof(GDStudioMetadataService), typeof(GDStudioDownloadService)),
         _ => throw new ArgumentOutOfRangeException(nameof(service))
     };

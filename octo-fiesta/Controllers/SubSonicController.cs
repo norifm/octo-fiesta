@@ -13,7 +13,6 @@ using octo_fiesta.Services;
 using octo_fiesta.Services.Common;
 using octo_fiesta.Services.Local;
 using octo_fiesta.Services.Lyrics;
-using octo_fiesta.Services.SquidWTF;
 using octo_fiesta.Services.Subsonic;
 
 namespace octo_fiesta.Controllers;
@@ -396,10 +395,10 @@ public partial class SubsonicController : ControllerBase
     }
 
     /// <summary>
-    /// getAlbumInfo/getArtistInfo (and their ID3 variants). External ids have no record on
-    /// the backing Subsonic server, which answers "not found"; clients that fetch info
-    /// alongside the item (e.g. Music Assistant) then treat the album or artist as missing.
-    /// Info is optional metadata, so answer external ids with an empty info element.
+    /// getAlbumInfo (and its ID3 variant). External ids have no record on the backing Subsonic
+    /// server, which answers "not found"; clients that fetch info alongside the item (e.g.
+    /// Music Assistant) then treat the album as missing. Info is optional metadata, so answer
+    /// external ids with an empty info element.
     /// </summary>
     [HttpGet, HttpPost]
     [Route("rest/getAlbumInfo")]
@@ -410,16 +409,6 @@ public partial class SubsonicController : ControllerBase
     [Route("rest/getAlbumInfo2")]
     [Route("rest/getAlbumInfo2.view")]
     public Task<IActionResult> GetAlbumInfo2() => GetItemInfo("rest/getAlbumInfo2", "albumInfo");
-
-    [HttpGet, HttpPost]
-    [Route("rest/getArtistInfo")]
-    [Route("rest/getArtistInfo.view")]
-    public Task<IActionResult> GetArtistInfo() => GetItemInfo("rest/getArtistInfo", "artistInfo");
-
-    [HttpGet, HttpPost]
-    [Route("rest/getArtistInfo2")]
-    [Route("rest/getArtistInfo2.view")]
-    public Task<IActionResult> GetArtistInfo2() => GetItemInfo("rest/getArtistInfo2", "artistInfo2");
 
     private async Task<IActionResult> GetItemInfo(string endpoint, string elementName)
     {
@@ -532,7 +521,8 @@ public partial class SubsonicController : ControllerBase
             // The library can hold albums the provider does not list, and a client that
             // navigated here from an external track would otherwise never see them.
             if (await ForkGetArtistResponseAsync(format, artist, albums, parameters) is { } forkArtist) return forkArtist;
-            var ownedAlbums = await GetLocalArtistAlbumsAsync(artist.Name, parameters);
+            var (ownedAlbums, starred) = await GetLocalArtistAlbumsAsync(artist.Name, parameters);
+            artist.Starred = starred;
             if (ownedAlbums.Count > 0)
             {
                 var ownedTitles = ownedAlbums
@@ -605,11 +595,7 @@ public partial class SubsonicController : ControllerBase
             localAlbumNames.Add(StringNormalizer.CreateComparisonKey(album.Attribute("name")?.Value));
         }
 
-        var candidates = (await _metadataService.SearchArtistsAsync(artistName, 20))
-            .Where(a => !string.IsNullOrEmpty(a.ExternalId) && a.Name.Equals(artistName, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(a => a.AlbumCount ?? 0)
-            .ThenByDescending(a => string.Equals(a.Name, artistName, StringComparison.Ordinal))
-            .ToList();
+        var candidates = await FindProviderArtistsAsync(artistName);
 
         var externalAlbums = new List<Album>();
         List<Album>? firstCandidateAlbums = null;
@@ -684,6 +670,16 @@ public partial class SubsonicController : ControllerBase
             artist = artistData
         });
     }
+
+    /// <summary>
+    /// The provider's artists named like a library artist, the one with the most albums first.
+    /// </summary>
+    private async Task<List<Artist>> FindProviderArtistsAsync(string artistName) =>
+        (await _metadataService.SearchArtistsAsync(artistName, 20))
+            .Where(a => !string.IsNullOrEmpty(a.ExternalId) && a.Name.Equals(artistName, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(a => a.AlbumCount ?? 0)
+            .ThenByDescending(a => string.Equals(a.Name, artistName, StringComparison.Ordinal))
+            .ToList();
 
     private static readonly string[] CollaborationWords = { "feat", "featuring", "ft", "with", "and", "x" };
 
@@ -948,74 +944,16 @@ public partial class SubsonicController : ControllerBase
         // Check if this is an external playlist
         if (PlaylistIdHelper.IsExternalPlaylist(id))
         {
-            try
-            {
-                var (provider, externalId) = PlaylistIdHelper.ParsePlaylistId(id);
-                
-                // Get playlist metadata
-                var playlist = await _metadataService.GetPlaylistAsync(provider, externalId);
-                if (playlist == null)
-                {
-                    return _responseBuilder.CreateError(format, 70, "Playlist not found");
-                }
-                
-                // Get playlist tracks
-                var tracks = await _metadataService.GetPlaylistTracksAsync(provider, externalId);
-                
-                // Add all tracks to playlist cache so when they're played, we know they belong to this playlist
-                if (_playlistSyncService != null)
-                {
-                    foreach (var track in tracks)
-                    {
-                        if (!string.IsNullOrEmpty(track.ExternalId))
-                        {
-                            var trackId = $"ext-{provider}-{track.ExternalId}";
-                            _playlistSyncService.AddTrackToPlaylistCache(trackId, id);
-                        }
-                    }
-                    
-                    _logger.LogDebug("Added {TrackCount} tracks to playlist cache for {PlaylistId}", tracks.Count, id);
-                }
-                
-                // Convert to album response (playlist as album)
-                return _responseBuilder.CreatePlaylistAsAlbumResponse(format, playlist, tracks);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error getting playlist {Id}", id);
-                return _responseBuilder.CreateError(format, 70, "Playlist not found");
-            }
+            var (playlist, tracks) = await LoadExternalPlaylistAsync(id);
+            return playlist == null
+                ? _responseBuilder.CreateError(format, 70, "Playlist not found")
+                : _responseBuilder.CreatePlaylistAsAlbumResponse(format, playlist, tracks);
         }
 
-        var (isExternal, albumProvider, albumType, albumExternalId) = _localLibraryService.ParseExternalId(id);
+        var (isExternal, albumProvider, _, albumExternalId) = _localLibraryService.ParseExternalId(id);
 
         if (isExternal)
         {
-            // Amazon Music via squidwtf: songs lacking an album ASIN use albumId=songId so clients
-            // can look up cover art. Synthesise a single-track album so the client can queue/play.
-            // Scoped to squidwtf to avoid touching the getAlbum path for other providers.
-            if (albumType == "song" && albumProvider == "squidwtf")
-            {
-                var song = await _metadataService.GetSongAsync(albumProvider!, albumExternalId!);
-                if (song == null)
-                    return _responseBuilder.CreateError(format, 70, "Album not found");
-
-                var syntheticAlbum = new octo_fiesta.Models.Domain.Album
-                {
-                    Id = id,
-                    Title = song.Album ?? song.Title,
-                    Artist = song.Artist,
-                    ArtistId = song.ArtistId,
-                    CoverArtUrl = song.CoverArtUrl,
-                    CoverArtUrlLarge = song.CoverArtUrlLarge,
-                    IsLocal = false,
-                    ExternalProvider = albumProvider,
-                    ExternalId = albumExternalId,
-                    Songs = new System.Collections.Generic.List<octo_fiesta.Models.Domain.Song> { song }
-                };
-                return _responseBuilder.CreateAlbumResponse(format, syntheticAlbum);
-            }
-
             var album = await _metadataService.GetAlbumAsync(albumProvider!, albumExternalId!);
 
             if (album == null)
@@ -1259,22 +1197,23 @@ public partial class SubsonicController : ControllerBase
         => int.TryParse(element.Attribute(name)?.Value, out var value) ? value : 0;
 
     /// <summary>
-    /// Returns the albums the library owns for an artist, matched by name. Empty when the
-    /// backing Subsonic server knows no artist under that name.
+    /// Returns the albums the library owns for an artist, matched by name, and when the user
+    /// starred that artist. Empty when the backing Subsonic server knows no artist under that name.
     /// </summary>
-    private async Task<List<Album>> GetLocalArtistAlbumsAsync(string artistName, Dictionary<string, string> parameters)
+    private async Task<(List<Album> Albums, string? Starred)> GetLocalArtistAlbumsAsync(string artistName, Dictionary<string, string> parameters)
     {
         var albums = new List<Album>();
+        string? starred = null;
 
         if (string.IsNullOrWhiteSpace(artistName))
         {
-            return albums;
+            return (albums, starred);
         }
 
         var localArtistId = await FindLocalArtistIdAsync(artistName, parameters);
         if (string.IsNullOrEmpty(localArtistId))
         {
-            return albums;
+            return (albums, starred);
         }
 
         var artistParameters = BuildJsonRelayParameters(parameters);
@@ -1283,7 +1222,7 @@ public partial class SubsonicController : ControllerBase
         var result = await _proxyService.RelaySafeAsync("rest/getArtist", artistParameters);
         if (!result.Success || result.Body == null)
         {
-            return albums;
+            return (albums, starred);
         }
 
         try
@@ -1291,6 +1230,13 @@ public partial class SubsonicController : ControllerBase
             using var doc = JsonDocument.Parse(Encoding.UTF8.GetString(result.Body));
             if (doc.RootElement.TryGetProperty("subsonic-response", out var response) &&
                 response.TryGetProperty("artist", out var artistElement) &&
+                artistElement.TryGetProperty("starred", out var starredElement))
+            {
+                starred = starredElement.GetString();
+            }
+
+            if (doc.RootElement.TryGetProperty("subsonic-response", out response) &&
+                response.TryGetProperty("artist", out artistElement) &&
                 artistElement.TryGetProperty("album", out var albumArray) &&
                 albumArray.ValueKind == JsonValueKind.Array)
             {
@@ -1309,7 +1255,7 @@ public partial class SubsonicController : ControllerBase
             _logger.LogDebug(ex, "Could not parse local albums of artist {ArtistName}", artistName);
         }
 
-        return albums;
+        return (albums, starred);
     }
 
     /// <summary>
@@ -1462,6 +1408,76 @@ public partial class SubsonicController : ControllerBase
         externalResult.Albums = externalResult.Albums.Where(a => !hidden.Contains(a)).ToList();
     }
 
+    /// <summary>
+    /// The provider can return one release several times (re-uploads). Two external albums are
+    /// listed once when they are the same release, by the same rule as library albums: same
+    /// artist, title and release type, and one holds every track of the other. An explicit and
+    /// a clean edition are two releases, so a known explicit flag that differs keeps them apart.
+    /// The fuller one is kept, the provider's first on a tie. Tracklists are only fetched for
+    /// albums that collide.
+    /// </summary>
+    private async Task DropDuplicateExternalAlbumsAsync(SearchResult externalResult)
+    {
+        var albums = externalResult.Albums
+            .Where(a => !string.IsNullOrEmpty(a.ExternalProvider) && !string.IsNullOrEmpty(a.ExternalId))
+            .ToList();
+        bool Collide(Album a, Album b) =>
+            !(a.IsExplicit.HasValue && b.IsExplicit.HasValue && a.IsExplicit != b.IsExplicit) &&
+            IsSameArtistOrCollaboration(a.Artist, b.Artist) &&
+            IsSameRelease(a, b.Title, string.IsNullOrWhiteSpace(b.ReleaseType) ? Array.Empty<string>() : new[] { b.ReleaseType });
+
+        var colliding = albums
+            .Where(a => albums.Any(b => !ReferenceEquals(a, b) && Collide(a, b)))
+            .ToList();
+        if (colliding.Count == 0)
+        {
+            return;
+        }
+
+        var fetched = await Task.WhenAll(colliding.Select(async a =>
+        {
+            try
+            {
+                return (Album: a, Full: await _metadataService.GetAlbumAsync(a.ExternalProvider!, a.ExternalId!));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Could not fetch album {AlbumId} to compare it", a.Id);
+                return (Album: a, Full: (Album?)null);
+            }
+        }));
+        var tracks = fetched
+            .Where(f => f.Full != null && f.Full.Songs.Count > 0)
+            .ToDictionary(f => f.Album, f => f.Full!);
+
+        // A copy is hidden only when a kept album holds all of its tracks
+        bool Covers(Album kept, Album copy) =>
+            tracks.TryGetValue(kept, out var keptFull) && tracks.TryGetValue(copy, out var copyFull) &&
+            HoldsEveryTrack(keptFull, copyFull.Songs.Select(s => s.Title));
+
+        var result = new List<Album>();
+        foreach (var album in externalResult.Albums)
+        {
+            if (!tracks.ContainsKey(album))
+            {
+                result.Add(album);
+                continue;
+            }
+
+            var keptIndex = result.FindIndex(k => tracks.ContainsKey(k) && Collide(album, k) && (Covers(k, album) || Covers(album, k)));
+            if (keptIndex < 0)
+            {
+                result.Add(album);
+            }
+            else if (!Covers(result[keptIndex], album))
+            {
+                result[keptIndex] = album; // this copy holds more: it takes the earlier one's place
+            }
+        }
+
+        externalResult.Albums = result;
+    }
+
     private static LibraryAlbum? ReadLibraryAlbum(object album)
     {
         if (album is Dictionary<string, object> dict)
@@ -1523,6 +1539,7 @@ public partial class SubsonicController : ControllerBase
             : (new List<object>(), new List<object>(), new List<object>());
 
         await DropExternalCopiesOfLibraryAlbumsAsync(localAlbums, externalResult, parameters);
+        await DropDuplicateExternalAlbumsAsync(externalResult);
 
         var isJson = format == "json" || subsonicResult.ContentType?.Contains("json") == true;
         var (mergedSongs, mergedAlbums, mergedArtists) = _modelMapper.MergeSearchResults(
@@ -1608,6 +1625,13 @@ public partial class SubsonicController : ControllerBase
         var parameters = await ExtractAllParameters();
         var format = parameters.GetValueOrDefault("f", "xml");
 
+        var artistNotInLibrary = await ReplaceExternalArtistIdsAsync(parameters);
+        if (artistNotInLibrary != null)
+        {
+            return _responseBuilder.CreateError(format, 70,
+                $"Artist '{artistNotInLibrary}' is not in the library, only artists of the library can be starred");
+        }
+
         // Check if this is a playlist
         var playlistId = GetExternalPlaylistIdFromStarParameters(parameters);
         if (!string.IsNullOrEmpty(playlistId) && PlaylistIdHelper.IsExternalPlaylist(playlistId))
@@ -1661,7 +1685,7 @@ public partial class SubsonicController : ControllerBase
         }
 
         // Check if this is an external song in Cache mode
-        if (_subsonicSettings.StorageMode == StorageMode.Cache && parameters.TryGetValue("id", out var id))
+        if (_subsonicSettings.StorageMode == StorageMode.Cache && parameters.TryGetValue("id", out var id) && !id.Contains(','))
         {
             var (isExternal, provider, type, externalId) = _localLibraryService.ParseExternalId(id);
             if (isExternal && string.Equals(type, "song", StringComparison.OrdinalIgnoreCase)
@@ -1684,21 +1708,34 @@ public partial class SubsonicController : ControllerBase
         var starResolution = await ResolveExternalSongIdIfPossible(parameters, "star");
         if (starResolution is { IsExternalSong: true, Resolved: false })
         {
-            // Song isn't local yet: download it. DownloadSongToPermanentAsync cascades to the
-            // full album in Album download mode.
-            var (_, songProvider, _, songExternalId) = _localLibraryService.ParseExternalId(parameters["id"]);
-            if (!string.IsNullOrEmpty(songProvider) && !string.IsNullOrEmpty(songExternalId))
+            // Songs not local yet are downloaded, and starred once in the library.
+            // DownloadSongToPermanentAsync cascades to the full album in Album download mode.
+            var ids = SplitIds(parameters["id"]);
+            foreach (var songId in ids)
             {
+                var (songProvider, songExternalId) = ParseExternalSongId(songId);
+                if (songProvider == null)
+                {
+                    continue;
+                }
+
                 _logger.LogInformation(
                     "Starring external song not yet local: {Provider}:{ExternalId}, triggering download",
                     songProvider, songExternalId);
+                StarOnceLocalInBackground(songProvider, songExternalId!, parameters, download: true);
+            }
 
-                StarOnceLocalInBackground(songProvider, songExternalId, parameters, download: true);
+            var libraryIds = ids.Where(songId => ParseExternalSongId(songId).Provider == null).ToList();
+            if (libraryIds.Count == 0 && !parameters.ContainsKey("albumId") && !parameters.ContainsKey("artistId"))
+            {
                 return _responseBuilder.CreateResponse(format, "starred", new { });
             }
 
-            return _responseBuilder.CreateError(format, 70,
-                "External song could not be starred because it is not available locally yet.");
+            parameters["id"] = string.Join(',', libraryIds);
+            if (libraryIds.Count == 0)
+            {
+                parameters.Remove("id");
+            }
         }
         
         // For non-external items or Permanent mode, relay to real Subsonic server
@@ -1836,6 +1873,13 @@ public partial class SubsonicController : ControllerBase
         var parameters = await ExtractAllParameters();
         var format = parameters.GetValueOrDefault("f", "xml");
 
+        var artistNotInLibrary = await ReplaceExternalArtistIdsAsync(parameters);
+        if (artistNotInLibrary != null)
+        {
+            return _responseBuilder.CreateError(format, 70,
+                $"Artist '{artistNotInLibrary}' is not in the library, only artists of the library can be unstarred");
+        }
+
         var unstarResolution = await ResolveExternalSongIdIfPossible(parameters, "unstar");
         if (unstarResolution is { IsExternalSong: true, Resolved: false })
         {
@@ -1856,7 +1900,8 @@ public partial class SubsonicController : ControllerBase
     }
 
     /// <summary>
-    /// Scrobbles a song. External song IDs are resolved to local Subsonic IDs when possible.
+    /// Scrobbles songs. External song IDs are resolved to local Subsonic IDs when possible. A play
+    /// of a song that is still downloading is relayed once the library has it.
     /// </summary>
     [HttpGet, HttpPost]
     [Route("rest/scrobble")]
@@ -1869,7 +1914,12 @@ public partial class SubsonicController : ControllerBase
         var scrobbleResolution = await ResolveExternalSongIdIfPossible(parameters, "scrobble");
         if (scrobbleResolution is { IsExternalSong: true, Resolved: false })
         {
-            return _responseBuilder.CreateResponse(format, "scrobble", new { });
+            // "Now playing" only makes sense right away, and cached songs never reach the library
+            var isPlay = !string.Equals(parameters.GetValueOrDefault("submission"), "false", StringComparison.OrdinalIgnoreCase);
+            if (!isPlay || _subsonicSettings.StorageMode == StorageMode.Cache || !DeferPendingScrobbles(parameters))
+            {
+                return _responseBuilder.CreateResponse(format, "scrobble", new { });
+            }
         }
 
         try
@@ -1885,7 +1935,8 @@ public partial class SubsonicController : ControllerBase
     }
 
     /// <summary>
-    /// Updates a playlist. External song IDs are resolved to local Subsonic IDs.
+    /// Updates a playlist. External songs already in the library are added right away; the
+    /// others are downloaded and added once the library has them, as the client does not wait.
     /// </summary>
     [HttpGet, HttpPost]
     [Route("rest/updatePlaylist")]
@@ -1893,36 +1944,83 @@ public partial class SubsonicController : ControllerBase
     public async Task<IActionResult> UpdatePlaylist()
     {
         var parameters = await ExtractAllParameters();
-        var format = parameters.GetValueOrDefault("f", "xml");
+        var pending = await ReplaceExternalSongIdsAsync(parameters, "songIdToAdd");
+        return await RelayPlaylistChangeAsync("rest/updatePlaylist", parameters, pending);
+    }
 
-        if (parameters.TryGetValue("songIdToAdd", out var rawSongIdToAdd) && !string.IsNullOrWhiteSpace(rawSongIdToAdd))
+    /// <summary>
+    /// Creates a playlist, or replaces its songs. External songs are handled as in updatePlaylist.
+    /// </summary>
+    [HttpGet, HttpPost]
+    [Route("rest/createPlaylist")]
+    [Route("rest/createPlaylist.view")]
+    public async Task<IActionResult> CreatePlaylist()
+    {
+        var parameters = await ExtractAllParameters();
+        var pending = await ReplaceExternalSongIdsAsync(parameters, "songId");
+        return await RelayPlaylistChangeAsync("rest/createPlaylist", parameters, pending);
+    }
+
+    /// <summary>
+    /// Puts the library id of each external song of a parameter in its place, and takes out the
+    /// external songs the library does not have yet. Those are returned, in request order.
+    /// </summary>
+    private async Task<List<string>> ReplaceExternalSongIdsAsync(Dictionary<string, string> parameters, string key)
+    {
+        var pending = new List<string>();
+        if (!parameters.TryGetValue(key, out var rawIds) || string.IsNullOrWhiteSpace(rawIds))
         {
-            var requestedSongIds = rawSongIdToAdd
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return pending;
+        }
 
-            if (requestedSongIds.Length > 0)
+        var ids = new List<string>();
+        foreach (var songId in SplitIds(rawIds))
+        {
+            var (provider, externalId) = ParseExternalSongId(songId);
+            var localId = provider == null ? songId
+                : await _localLibraryService.GetLocalIdForExternalSongAsync(provider, externalId!);
+            if (string.IsNullOrEmpty(localId))
             {
-                var resolvedSongIds = new List<string>(requestedSongIds.Length);
-
-                foreach (var songId in requestedSongIds)
-                {
-                    var resolvedId = await ResolvePlaylistSongIdAsync(songId, HttpContext.RequestAborted);
-                    if (string.IsNullOrEmpty(resolvedId))
-                    {
-                        return _responseBuilder.CreateError(format, 70,
-                            $"Could not add external song '{songId}' to playlist: local track not available");
-                    }
-
-                    resolvedSongIds.Add(resolvedId);
-                }
-
-                parameters["songIdToAdd"] = string.Join(',', resolvedSongIds);
+                pending.Add(songId);
+            }
+            else
+            {
+                ids.Add(localId);
             }
         }
 
+        if (ids.Count == 0)
+        {
+            parameters.Remove(key);
+        }
+        else
+        {
+            parameters[key] = string.Join(',', ids);
+        }
+
+        return pending;
+    }
+
+    private async Task<IActionResult> RelayPlaylistChangeAsync(string endpoint, Dictionary<string, string> parameters, List<string> pending)
+    {
+        var format = parameters.GetValueOrDefault("f", "xml");
         try
         {
-            var result = await _proxyService.RelayAsync("rest/updatePlaylist", parameters);
+            var result = await _proxyService.RelayAsync(endpoint, parameters);
+            if (pending.Count > 0)
+            {
+                var (ok, createdId) = ReadPlaylistChange(result.Body);
+                var playlistId = parameters.GetValueOrDefault("playlistId") ?? createdId;
+                if (!ok || string.IsNullOrEmpty(playlistId))
+                {
+                    _logger.LogWarning("The Subsonic server did not take the playlist change, {Count} external songs not added", pending.Count);
+                }
+                else
+                {
+                    AddToPlaylistOnceLocalInBackground(playlistId, pending, parameters);
+                }
+            }
+
             var contentType = result.ContentType ?? $"application/{format}";
             return File(result.Body, contentType);
         }
@@ -1931,6 +2029,88 @@ public partial class SubsonicController : ControllerBase
             return _responseBuilder.CreateError(format, 0, $"Error connecting to Subsonic server: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// Whether a Subsonic response to a playlist change, JSON or XML, is a success, and the id
+    /// of the playlist it returns if any.
+    /// </summary>
+    private static (bool Ok, string? PlaylistId) ReadPlaylistChange(byte[] body)
+    {
+        try
+        {
+            if (body.Length > 0 && body[0] == (byte)'{')
+            {
+                using var doc = JsonDocument.Parse(body);
+                var response = doc.RootElement.GetProperty("subsonic-response");
+                var id = response.TryGetProperty("playlist", out var playlist) && playlist.TryGetProperty("id", out var idElement)
+                    ? idElement.ToString()
+                    : null;
+                return (response.GetProperty("status").GetString() == "ok", id);
+            }
+
+            var root = XDocument.Parse(Encoding.UTF8.GetString(body)).Root;
+            return (root?.Attribute("status")?.Value == "ok",
+                root?.Elements().FirstOrDefault(e => e.Name.LocalName == "playlist")?.Attribute("id")?.Value);
+        }
+        catch (Exception)
+        {
+            return (false, null);
+        }
+    }
+
+    /// <summary>
+    /// Downloads external songs and adds them to a playlist once the library has them, with the
+    /// credentials of the user who asked.
+    /// </summary>
+    private void AddToPlaylistOnceLocalInBackground(string playlistId, List<string> songIds, Dictionary<string, string> parameters)
+    {
+        var updateParameters = parameters
+            .Where(kv => AuthParameters.Contains(kv.Key))
+            .ToDictionary(kv => kv.Key, kv => kv.Value);
+        updateParameters["f"] = "json";
+        updateParameters["playlistId"] = playlistId;
+        var stopping = _hostApplicationLifetime.ApplicationStopping;
+        _ = Task.Run(async () =>
+        {
+            var localIds = new List<string>();
+            foreach (var songId in songIds)
+            {
+                try
+                {
+                    var localId = await ResolvePlaylistSongIdAsync(songId, stopping);
+                    if (!string.IsNullOrEmpty(localId))
+                    {
+                        localIds.Add(localId);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to download {SongId} for playlist {PlaylistId}", songId, playlistId);
+                }
+            }
+
+            if (localIds.Count == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                updateParameters["songIdToAdd"] = string.Join(',', localIds);
+                await _proxyService.RelayAsync("rest/updatePlaylist", updateParameters);
+                _logger.LogInformation("Added {Count} downloaded songs to playlist {PlaylistId}", localIds.Count, playlistId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to add downloaded songs to playlist {PlaylistId}", playlistId);
+            }
+        });
+    }
+
+    private static readonly HashSet<string> AuthParameters = new(StringComparer.Ordinal)
+    {
+        "u", "p", "t", "s", "v", "c", "apiKey"
+    };
 
     private string GetExternalPlaylistIdFromStarParameters(Dictionary<string, string> parameters)
     {
@@ -1951,30 +2131,162 @@ public partial class SubsonicController : ControllerBase
         return string.Empty;
     }
 
+    /// <summary>
+    /// Replaces the external song ids in "id" by their library ids. A client may send several ids
+    /// at once; ids that are not in the library yet are kept as they are.
+    /// </summary>
     private async Task<(bool IsExternalSong, bool Resolved)> ResolveExternalSongIdIfPossible(Dictionary<string, string> parameters, string endpoint)
     {
-        if (!parameters.TryGetValue("id", out var id) || string.IsNullOrWhiteSpace(id))
+        if (!parameters.TryGetValue("id", out var rawIds) || string.IsNullOrWhiteSpace(rawIds))
         {
             return (false, false);
         }
 
+        var ids = SplitIds(rawIds);
+        var isExternalSong = false;
+        var resolved = true;
+        for (var i = 0; i < ids.Count; i++)
+        {
+            var (provider, externalId) = ParseExternalSongId(ids[i]);
+            if (provider == null)
+            {
+                continue;
+            }
+
+            isExternalSong = true;
+            var localId = await _localLibraryService.GetLocalIdForExternalSongAsync(provider, externalId!);
+            if (string.IsNullOrEmpty(localId))
+            {
+                _logger.LogInformation("Could not resolve external {Endpoint} ID {ExternalId} to a local ID", endpoint, ids[i]);
+                resolved = false;
+                continue;
+            }
+
+            _logger.LogInformation("Resolved {Endpoint} ID {ExternalId} to local ID {LocalId}", endpoint, ids[i], localId);
+            ids[i] = localId;
+        }
+
+        parameters["id"] = string.Join(',', ids);
+        return (isExternalSong, isExternalSong && resolved);
+    }
+
+    private static readonly TimeSpan ScrobbleWaitLimit = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// Takes the songs the library does not have yet out of a scrobble, and relays each of them
+    /// later with the time it was played at. Returns whether songs are left to relay now.
+    /// </summary>
+    private bool DeferPendingScrobbles(Dictionary<string, string> parameters)
+    {
+        var ids = SplitIds(parameters["id"]);
+        var times = SplitIds(parameters.GetValueOrDefault("time", ""));
+        var hasTimes = times.Count == ids.Count;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
+
+        var readyIds = new List<string>();
+        var readyTimes = new List<string>();
+        for (var i = 0; i < ids.Count; i++)
+        {
+            var (provider, externalId) = ParseExternalSongId(ids[i]);
+            var time = hasTimes ? times[i] : now;
+            if (provider == null)
+            {
+                readyIds.Add(ids[i]);
+                readyTimes.Add(time);
+                continue;
+            }
+
+            ScrobbleOnceLocalInBackground(provider, externalId!, time, parameters);
+        }
+
+        parameters["id"] = string.Join(',', readyIds);
+        parameters["time"] = string.Join(',', readyTimes);
+        return readyIds.Count > 0;
+    }
+
+    private void ScrobbleOnceLocalInBackground(string provider, string externalId, string time, Dictionary<string, string> parameters)
+    {
+        var scrobbleParameters = new Dictionary<string, string>(parameters) { ["time"] = time };
+        var stopping = _hostApplicationLifetime.ApplicationStopping;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var localId = await _localLibraryService.WaitForLocalIdAsync(provider, externalId, ScrobbleWaitLimit, stopping);
+                if (string.IsNullOrEmpty(localId))
+                {
+                    _logger.LogWarning("Song {Provider}:{ExternalId} did not reach the library in time, scrobble dropped", provider, externalId);
+                    return;
+                }
+
+                scrobbleParameters["id"] = localId;
+                await _proxyService.RelayAsync("rest/scrobble", scrobbleParameters);
+                _logger.LogInformation("Scrobbled {Provider}:{ExternalId} as local song {LocalId}", provider, externalId, localId);
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to scrobble song {Provider}:{ExternalId}", provider, externalId);
+            }
+        });
+    }
+
+    private static List<string> SplitIds(string rawIds) =>
+        rawIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+
+    /// <summary>
+    /// The provider and id of an external song id, or nulls for any other id.
+    /// </summary>
+    private (string? Provider, string? ExternalId) ParseExternalSongId(string id)
+    {
         var (isExternal, provider, type, externalId) = _localLibraryService.ParseExternalId(id);
-        if (!isExternal || !string.Equals(type, "song", StringComparison.OrdinalIgnoreCase)
-            || string.IsNullOrEmpty(provider) || string.IsNullOrEmpty(externalId))
+        return isExternal && string.Equals(type, "song", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrEmpty(provider) && !string.IsNullOrEmpty(externalId)
+            ? (provider, externalId)
+            : (null, null);
+    }
+
+    /// <summary>
+    /// Puts in place of each external artist of "artistId" the library artist of the same name.
+    /// The Subsonic server keeps the favorites, and it only knows its own artists. Returns the
+    /// first artist the library does not have, or null when all were found.
+    /// </summary>
+    private async Task<string?> ReplaceExternalArtistIdsAsync(Dictionary<string, string> parameters)
+    {
+        if (!parameters.TryGetValue("artistId", out var rawIds) || string.IsNullOrWhiteSpace(rawIds))
         {
-            return (false, false);
+            return null;
         }
 
-        var localId = await _localLibraryService.GetLocalIdForExternalSongAsync(provider, externalId);
-        if (!string.IsNullOrEmpty(localId))
+        var ids = SplitIds(rawIds);
+        for (var i = 0; i < ids.Count; i++)
         {
-            _logger.LogInformation("Resolved {Endpoint} ID {ExternalId} to local ID {LocalId}", endpoint, id, localId);
-            parameters["id"] = localId;
-            return (true, true);
+            if (PlaylistCurator.IsCuratorId(ids[i]))
+            {
+                return ids[i];
+            }
+
+            var (isExternal, provider, type, externalId) = _localLibraryService.ParseExternalId(ids[i]);
+            if (!isExternal || !string.Equals(type, "artist", StringComparison.OrdinalIgnoreCase)
+                || string.IsNullOrEmpty(provider) || string.IsNullOrEmpty(externalId))
+            {
+                continue;
+            }
+
+            var artist = await _metadataService.GetArtistAsync(provider, externalId);
+            var localId = artist == null ? null : await FindLocalArtistIdAsync(artist.Name, parameters);
+            if (localId == null)
+            {
+                return artist?.Name ?? ids[i];
+            }
+
+            ids[i] = localId;
         }
 
-        _logger.LogInformation("Could not resolve external {Endpoint} ID {ExternalId} to a local ID", endpoint, id);
-        return (true, false);
+        parameters["artistId"] = string.Join(',', ids);
+        return null;
     }
 
     private (bool IsExternalAlbum, string? Provider, string? ExternalId, string RawAlbumId) GetExternalAlbumFromStarParameters(Dictionary<string, string> parameters)
@@ -2069,6 +2381,65 @@ public partial class SubsonicController : ControllerBase
     public const int ProxyExtensionVersion = 1;
 
     // Generic endpoint to handle all subsonic API calls
+    /// <summary>
+    /// External playlists are shown as albums, but a client may also open one as a playlist.
+    /// Any other playlist is the Subsonic server's.
+    /// </summary>
+    [HttpGet, HttpPost]
+    [Route("rest/getPlaylist")]
+    [Route("rest/getPlaylist.view")]
+    public async Task<IActionResult> GetPlaylist()
+    {
+        var parameters = await ExtractAllParameters();
+        var id = parameters.GetValueOrDefault("id", "");
+        if (!PlaylistIdHelper.IsExternalPlaylist(id))
+        {
+            return await GenericEndpoint(Request.Path.Value!.TrimStart('/'));
+        }
+
+        var format = parameters.GetValueOrDefault("f", "xml");
+        var (playlist, tracks) = await LoadExternalPlaylistAsync(id);
+        return playlist == null
+            ? _responseBuilder.CreateError(format, 70, "Playlist not found")
+            : _responseBuilder.CreatePlaylistResponse(format, playlist, tracks);
+    }
+
+    private async Task<(ExternalPlaylist? Playlist, List<Song> Tracks)> LoadExternalPlaylistAsync(string id)
+    {
+        try
+        {
+            var (provider, externalId) = PlaylistIdHelper.ParsePlaylistId(id);
+            var playlist = await _metadataService.GetPlaylistAsync(provider, externalId);
+            if (playlist == null)
+            {
+                return (null, new List<Song>());
+            }
+
+            var tracks = await _metadataService.GetPlaylistTracksAsync(provider, externalId);
+
+            // Add all tracks to playlist cache so when they're played, we know they belong to this playlist
+            if (_playlistSyncService != null)
+            {
+                foreach (var track in tracks)
+                {
+                    if (!string.IsNullOrEmpty(track.ExternalId))
+                    {
+                        _playlistSyncService.AddTrackToPlaylistCache($"ext-{provider}-{track.ExternalId}", id);
+                    }
+                }
+
+                _logger.LogDebug("Added {TrackCount} tracks to playlist cache for {PlaylistId}", tracks.Count, id);
+            }
+
+            return (playlist, tracks);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error getting playlist {Id}", id);
+            return (null, new List<Song>());
+        }
+    }
+
     [HttpGet, HttpPost]
     [Route("{**endpoint}")]
     public async Task<IActionResult> GenericEndpoint(string endpoint)

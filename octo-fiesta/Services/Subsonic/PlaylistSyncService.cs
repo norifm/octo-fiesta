@@ -16,10 +16,10 @@ public class PlaylistSyncService
 {
     private readonly IMusicMetadataService? _deezerMetadataService;
     private readonly IMusicMetadataService? _qobuzMetadataService;
-    private readonly IMusicMetadataService? _squidWTFMetadataService;
     private readonly IMusicMetadataService? _tidalMetadataService;
-    private readonly IMusicMetadataService? _appleMusicMetadataService;
     private readonly IMusicMetadataService? _yandexMetadataService;
+    private readonly IMusicMetadataService? _appleMusicMetadataService;
+    private readonly IMusicMetadataService? _youTubeMusicMetadataService;
     private readonly IEnumerable<IDownloadService> _downloadServices;
     private readonly IConfiguration _configuration;
     private readonly SubsonicSettings _subsonicSettings;
@@ -48,10 +48,10 @@ public class PlaylistSyncService
         // Get metadata services (optional - only the active provider(s) will be registered)
         _deezerMetadataService = metadataServices.FirstOrDefault(s => ProviderTypeName(s).Contains("Deezer"));
         _qobuzMetadataService = metadataServices.FirstOrDefault(s => ProviderTypeName(s).Contains("Qobuz"));
-        _squidWTFMetadataService = metadataServices.FirstOrDefault(s => ProviderTypeName(s).Contains("SquidWTF"));
         _tidalMetadataService = metadataServices.FirstOrDefault(s => ProviderTypeName(s).Contains("Tidal"));
-        _appleMusicMetadataService = metadataServices.FirstOrDefault(s => ProviderTypeName(s).Contains("AppleMusic"));
         _yandexMetadataService = metadataServices.FirstOrDefault(s => ProviderTypeName(s).Contains("Yandex"));
+        _appleMusicMetadataService = metadataServices.FirstOrDefault(s => ProviderTypeName(s).Contains("AppleMusic"));
+        _youTubeMusicMetadataService = metadataServices.FirstOrDefault(s => ProviderTypeName(s).Contains("YouTubeMusic"));
         
         _downloadServices = downloadServices;
         _configuration = configuration;
@@ -83,10 +83,10 @@ public class PlaylistSyncService
         {
             "deezer" when _deezerMetadataService != null => _deezerMetadataService,
             "qobuz" when _qobuzMetadataService != null => _qobuzMetadataService,
-            "squidwtf" when _squidWTFMetadataService != null => _squidWTFMetadataService,
             "tidal" when _tidalMetadataService != null => _tidalMetadataService,
-            "applemusic" when _appleMusicMetadataService != null => _appleMusicMetadataService,
             "yandex" when _yandexMetadataService != null => _yandexMetadataService,
+            "applemusic" when _appleMusicMetadataService != null => _appleMusicMetadataService,
+            "youtubemusic" when _youTubeMusicMetadataService != null => _youTubeMusicMetadataService,
             _ => null
         };
     }

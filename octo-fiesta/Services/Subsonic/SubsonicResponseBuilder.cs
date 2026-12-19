@@ -242,6 +242,68 @@ public partial class SubsonicResponseBuilder
     /// Creates a Subsonic response for a playlist represented as an album.
     /// Playlists appear as albums with genre "Playlist".
     /// </summary>
+    /// <summary>
+    /// Creates a getPlaylist response for an external playlist, its tracks as entries.
+    /// </summary>
+    public IActionResult CreatePlaylistResponse(string format, ExternalPlaylist playlist, List<Song> tracks)
+    {
+        var duration = tracks.Sum(s => s.Duration ?? 0);
+        var created = (playlist.CreatedDate ?? DateTime.UtcNow).ToUniversalTime().ToString("o");
+        var owner = playlist.CuratorName ?? PlaylistCurator.ArtistName(playlist);
+
+        if (format == "json")
+        {
+            return CreateJsonResponse(new
+            {
+                status = "ok",
+                version = SubsonicVersion,
+                playlist = new
+                {
+                    id = playlist.Id,
+                    name = playlist.Name,
+                    comment = playlist.Description ?? "",
+                    owner,
+                    @public = true,
+                    songCount = tracks.Count,
+                    duration,
+                    created,
+                    changed = created,
+                    coverArt = playlist.Id,
+                    entry = tracks.Select(s => ConvertSongToJson(s)).ToList()
+                }
+            });
+        }
+
+        var ns = XNamespace.Get(SubsonicNamespace);
+        var playlistElement = new XElement(ns + "playlist",
+            new XAttribute("id", playlist.Id),
+            new XAttribute("name", playlist.Name),
+            new XAttribute("owner", owner),
+            new XAttribute("public", "true"),
+            new XAttribute("songCount", tracks.Count),
+            new XAttribute("duration", duration),
+            new XAttribute("created", created),
+            new XAttribute("changed", created),
+            new XAttribute("coverArt", playlist.Id));
+        if (!string.IsNullOrEmpty(playlist.Description))
+        {
+            playlistElement.Add(new XAttribute("comment", playlist.Description));
+        }
+        foreach (var song in tracks)
+        {
+            var entry = ConvertSongToXml(song, ns);
+            entry.Name = ns + "entry";
+            playlistElement.Add(entry);
+        }
+
+        var doc = new XDocument(
+            new XElement(ns + "subsonic-response",
+                new XAttribute("status", "ok"),
+                new XAttribute("version", SubsonicVersion),
+                playlistElement));
+        return new ContentResult { Content = doc.ToString(), ContentType = "application/xml; charset=utf-8" };
+    }
+
     public IActionResult CreatePlaylistAsAlbumResponse(string format, ExternalPlaylist playlist, List<Song> tracks)
     {
         var totalDuration = tracks.Sum(s => s.Duration ?? 0);
@@ -326,19 +388,25 @@ public partial class SubsonicResponseBuilder
     {
         if (format == "json")
         {
+            var artistJson = new Dictionary<string, object?>
+            {
+                ["id"] = artist.Id,
+                ["name"] = artist.Name,
+                ["coverArt"] = artist.Id,
+                ["albumCount"] = albums.Count,
+                ["artistImageUrl"] = artist.ImageUrl,
+                ["album"] = albums.Select(a => ConvertAlbumToJson(a)).ToList()
+            };
+            if (artist.Starred != null)
+            {
+                artistJson["starred"] = artist.Starred;
+            }
+
             return CreateJsonResponse(new 
             { 
                 status = "ok", 
                 version = SubsonicVersion,
-                artist = new
-                {
-                    id = artist.Id,
-                    name = artist.Name,
-                    coverArt = artist.Id,
-                    albumCount = albums.Count,
-                    artistImageUrl = artist.ImageUrl,
-                    album = albums.Select(a => ConvertAlbumToJson(a)).ToList()
-                }
+                artist = artistJson
             });
         }
         
@@ -352,10 +420,69 @@ public partial class SubsonicResponseBuilder
                     new XAttribute("name", artist.Name),
                     new XAttribute("coverArt", artist.Id),
                     new XAttribute("albumCount", albums.Count),
+                    artist.Starred == null ? null : new XAttribute("starred", artist.Starred),
                     albums.Select(a => ConvertAlbumToXml(a, ns))
                 )
             )
         );
+        return new ContentResult { Content = doc.ToString(), ContentType = "application/xml; charset=utf-8" };
+    }
+
+    /// <summary>
+    /// Creates a response holding a list of songs under the given element (e.g. similarSongs).
+    /// </summary>
+    public IActionResult CreateSongListResponse(string format, string elementName, List<Song> songs)
+    {
+        if (format == "json")
+        {
+            return CreateJsonResponse(new Dictionary<string, object>
+            {
+                ["status"] = "ok",
+                ["version"] = SubsonicVersion,
+                [elementName] = new { song = songs.Select(ConvertSongToJson).ToList() }
+            });
+        }
+
+        var ns = XNamespace.Get(SubsonicNamespace);
+        return CreateXmlResponse(new XElement(ns + elementName, songs.Select(s => ConvertSongToXml(s, ns))));
+    }
+
+    /// <summary>
+    /// Creates an artistInfo (or artistInfo2) response that only lists similar artists.
+    /// </summary>
+    public IActionResult CreateArtistInfoResponse(string format, string elementName, List<Artist> similarArtists)
+    {
+        if (format == "json")
+        {
+            return CreateJsonResponse(new Dictionary<string, object>
+            {
+                ["status"] = "ok",
+                ["version"] = SubsonicVersion,
+                [elementName] = new { similarArtist = similarArtists.Select(ConvertArtistToJson).ToList() }
+            });
+        }
+
+        var ns = XNamespace.Get(SubsonicNamespace);
+        return CreateXmlResponse(new XElement(ns + elementName, similarArtists.Select(a => ConvertSimilarArtistToXml(a, ns))));
+    }
+
+    /// <summary>
+    /// An artist as an artistInfo element lists it among its similar artists.
+    /// </summary>
+    public XElement ConvertSimilarArtistToXml(Artist artist, XNamespace ns)
+    {
+        var element = ConvertArtistToXml(artist, ns);
+        element.Name = ns + "similarArtist";
+        return element;
+    }
+
+    private static IActionResult CreateXmlResponse(XElement content)
+    {
+        var doc = new XDocument(
+            new XElement(content.Name.Namespace + "subsonic-response",
+                new XAttribute("status", "ok"),
+                new XAttribute("version", SubsonicVersion),
+                content));
         return new ContentResult { Content = doc.ToString(), ContentType = "application/xml; charset=utf-8" };
     }
 
@@ -520,8 +647,6 @@ public partial class SubsonicResponseBuilder
     /// </summary>
     public XElement ConvertSongToXml(Song song, XNamespace ns, string? parentAlbumId = null)
     {
-        var isSquid = !string.IsNullOrEmpty(song.ExternalProvider) && song.ExternalProvider.Equals("SquidWTF", System.StringComparison.OrdinalIgnoreCase);
-
         // albumId/parent prefer explicit Song.AlbumId, otherwise fall back to provided parentAlbumId
         var albumId = song.AlbumId ?? parentAlbumId ?? string.Empty;
 

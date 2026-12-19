@@ -25,7 +25,8 @@ public partial class SubsonicSettings
             }
             else unknown.Add(part);
         }
-        if (result.Count == 0 && unknown.Count == 0) result.Add(MusicService.Deezer);
+        // Nothing set: upstream's default provider
+        if (result.Count == 0 && unknown.Count == 0) result.Add(new SubsonicSettings().MusicService);
         return result;
     }
 }

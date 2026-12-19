@@ -43,6 +43,9 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
     // being listened to.
     private readonly SemaphoreSlim _backgroundQueue;
 
+    // Spaces out the downloads the listener is not waiting for, before they take a slot
+    private readonly DownloadPacer _backgroundPacer;
+
     // Scratch files for progressive downloads. Kept out of the download folder so library
     // watchers never see half-written tracks.
     private static readonly string StreamingPath = Path.Combine(Path.GetTempPath(), "octo-fiesta-stream");
@@ -124,6 +127,9 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
 
         var maxConcurrentDownloads = Math.Clamp(SubsonicSettings.MaxConcurrentDownloads, 1, SubsonicSettings.MaxConcurrentDownloadsLimit);
         _backgroundQueue = new(maxConcurrentDownloads, maxConcurrentDownloads);
+        _backgroundPacer = new DownloadPacer(
+            TimeSpan.FromSeconds(Math.Max(0, SubsonicSettings.BackgroundDownloadPause)),
+            Math.Max(0, SubsonicSettings.BackgroundDownloadsPerHour));
 
         CachePath = PathHelper.GetCachePath();
 
@@ -183,7 +189,7 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
         string localPath;
         if (!SubsonicSettings.StreamWhileDownloading)
         {
-            localPath = await DownloadSongInternalAsync(externalProvider, externalId, triggerAlbumDownload: true, cancellationToken: cancellationToken);
+            localPath = await DownloadSongInternalAsync(externalProvider, externalId, triggerAlbumDownload: true, cancellationToken: cancellationToken, kind: DownloadKind.Playback);
         }
         else
         {
@@ -309,7 +315,7 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
             }
 
             // The file being upgraded is in the library, so its replacement goes there too, even in Cache mode
-            await DownloadSongInternalAsync(ProviderName, externalId, triggerAlbumDownload, forcePermanent: true, cancellationToken);
+            await DownloadSongInternalAsync(ProviderName, externalId, triggerAlbumDownload, forcePermanent: true, cancellationToken, kind: DownloadKind.Upgrade);
 
             var upgraded = await LocalLibraryService.GetMappingForExternalSongAsync(ProviderName, externalId);
             upgradeUnavailable = upgraded != null && IsQualityUpgradeAvailable(upgraded);
@@ -643,11 +649,14 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
         }
     }
 
+    private enum DownloadKind { Background, Upgrade, Playback }
+
     /// <summary>
     /// Downloads a track in one of the MaxConcurrentDownloads slots. Joining a download already
-    /// running for the track does not take a slot.
+    /// running for the track does not take a slot. Background downloads of a track not on disk
+    /// yet, and upgrades, first wait for their turn with the pacer.
     /// </summary>
-    private async Task<string> DownloadSongInternalAsync(string externalProvider, string externalId, bool triggerAlbumDownload, bool forcePermanent = false, CancellationToken cancellationToken = default, Song? metadata = null)
+    private async Task<string> DownloadSongInternalAsync(string externalProvider, string externalId, bool triggerAlbumDownload, bool forcePermanent = false, CancellationToken cancellationToken = default, Song? metadata = null, DownloadKind kind = DownloadKind.Background)
     {
         EnsureProvider(externalProvider);
 
@@ -655,6 +664,12 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
             && running.ToCache == IsCacheDownload(forcePermanent))
         {
             return await running.Completed.WaitAsync(cancellationToken);
+        }
+
+        if (_backgroundPacer.Enabled && kind != DownloadKind.Playback
+            && (kind == DownloadKind.Upgrade || await GetLocalPathIfExistsAsync(externalProvider, externalId, cancellationToken) == null))
+        {
+            await _backgroundPacer.WaitTurnAsync(cancellationToken);
         }
 
         await _backgroundQueue.WaitAsync(cancellationToken);
@@ -769,6 +784,7 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
         // The library file a quality upgrade replaces. It stays in place until the new one is
         // written, so a library scan never sees the track gone without its replacement.
         string? upgradedPath = null;
+        string? upgradedQuality = null;
 
         try
         {
@@ -797,6 +813,7 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
                     Logger.LogInformation("Upgrading quality from {OldQuality} to {NewQuality} for: {Path}",
                         existingMapping.DownloadedQuality ?? "unknown", targetQuality, existingMapping.LocalPath);
                     upgradedPath = existingMapping.LocalPath;
+                    upgradedQuality = existingMapping.DownloadedQuality;
                 }
             }
             else
@@ -836,8 +853,34 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
                 : AlbumListingNamesEveryArtist ? request.Metadata
                 : await WithEveryArtistAsync(request.Metadata, externalProvider, externalId);
             var downloadResult = await DownloadTrackAsync(externalId, song, cancellationToken);
-            var (localPath, navidromeUploadId) = await ForkSaveDownloadAsync(downloadResult, song, isCache, upgradedPath, bitrateCandidate,
-                SubsonicSettings.StreamWhileDownloading ? download.SetReadable : null, cancellationToken);
+            string localPath;
+            string? navidromeUploadId = null; // fork
+            if (upgradedPath == null) (localPath, navidromeUploadId) = await ForkSaveDownloadAsync(downloadResult, song, isCache, bitrateCandidate,
+                SubsonicSettings.StreamWhileDownloading ? download.SetReadable : null, cancellationToken); else // fork
+            try
+            {
+                await using (downloadResult.DownloadStream)
+                {
+                    // The provider may hand out the same quality, or less, than the file at hand
+                    if (upgradedPath != null && !QualityHelper.ShouldUpgrade(upgradedQuality, downloadResult.DownloadedQuality))
+                    {
+                        throw new UpgradeDeclinedException(
+                            $"the provider served {downloadResult.DownloadedQuality ?? "unknown"}, no better than {upgradedQuality ?? "unknown"}");
+                    }
+
+                    localPath = await SaveDownloadStreamToFileAsync(downloadResult, song, isCache, cancellationToken,
+                        SubsonicSettings.StreamWhileDownloading ? download.SetReadable : null, upgradedPath);
+                }
+            }
+            catch (UpgradeDeclinedException ex)
+            {
+                Logger.LogWarning("Keeping {Path} instead of its upgrade, {Reason}", upgradedPath, ex.Message);
+                await LocalLibraryService.MarkUpgradeUnavailableAsync(externalProvider, externalId, GetTargetQuality()!);
+                ourDownloadInfo.Status = DownloadStatus.Completed;
+                ourDownloadInfo.CompletedAt = DateTime.UtcNow;
+                ourDownloadInfo.LocalPath = upgradedPath;
+                return upgradedPath!;
+            }
             song.LocalPath = localPath;
 
             ourDownloadInfo.Status = DownloadStatus.Completed;
@@ -1011,7 +1054,12 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
     protected async Task<string> SaveDownloadStreamToFileAsync(DownloadResult result, Song song, bool toCache, CancellationToken cancellationToken, Action<ProgressiveDownload>? onReadable = null, string? replacedPath = null)
     {
         var basePath = toCache ? CachePath : DownloadPath;
-        var outputPath = PathHelper.BuildTrackPath(basePath, song, result.Extension, SubsonicSettings.FolderTemplate, result.DownloadedQuality);
+
+        // An upgrade takes the place and name of the file it replaces, which may have been
+        // renamed since; only its extension may change
+        var outputPath = replacedPath != null
+            ? Path.ChangeExtension(replacedPath, result.Extension)
+            : PathHelper.BuildTrackPath(basePath, song, result.Extension, SubsonicSettings.FolderTemplate, result.DownloadedQuality);
 
         // Create directories
         var albumFolder = Path.GetDirectoryName(outputPath)!;
@@ -1053,6 +1101,11 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
             // so tag scanners don't report 0:00. Done last so it survives the metadata write.
             PatchMp4DurationIfNeeded(workPath, result);
 
+            if (replacedPath != null)
+            {
+                KeepLibraryTags(replacedPath, workPath);
+            }
+
             outputPath = Path.ChangeExtension(outputPath, Path.GetExtension(workPath));
             if (outputPath == replacedPath)
             {
@@ -1087,6 +1140,74 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
             throw;
         }
     }
+
+    /// <summary>
+    /// Raised when the download meant to upgrade a library file must not replace it.
+    /// </summary>
+    private sealed class UpgradeDeclinedException(string reason) : Exception(reason);
+
+    // Beyond this gap in length, the upgrade is taken for another recording, such as an edit or a remaster
+    private static readonly TimeSpan MaxUpgradeDurationGap = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Copies onto an upgrade the tags of the library file it replaces, where that file has a value.
+    /// They may come from a tagger such as Picard or beets, and Navidrome derives the track's
+    /// id from them. The cover stays the provider's, the largest there is.
+    /// </summary>
+    private void KeepLibraryTags(string replacedPath, string upgradePath)
+    {
+        TagLib.File replaced;
+        TagLib.File upgrade;
+        try
+        {
+            replaced = TagLib.File.Create(replacedPath);
+            upgrade = TagLib.File.Create(upgradePath);
+        }
+        catch (Exception ex) when (ex is TagLib.CorruptFileException or TagLib.UnsupportedFormatException or IOException)
+        {
+            Logger.LogWarning("Could not read the tags of {Path} to keep them on its upgrade: {Message}", replacedPath, ex.Message);
+            return;
+        }
+
+        using (replaced)
+        using (upgrade)
+        {
+            var replacedLength = replaced.Properties?.Duration ?? TimeSpan.Zero;
+            var upgradeLength = upgrade.Properties?.Duration ?? TimeSpan.Zero;
+            if (replacedLength > TimeSpan.Zero && upgradeLength > TimeSpan.Zero
+                && (replacedLength - upgradeLength).Duration() > MaxUpgradeDurationGap)
+            {
+                throw new UpgradeDeclinedException(
+                    $"it lasts {upgradeLength:m\\:ss} against {replacedLength:m\\:ss}, so it is likely another recording");
+            }
+
+            foreach (var property in LibraryTagProperties)
+            {
+                var value = property.GetValue(replaced.Tag);
+                var hasValue = value switch
+                {
+                    null => false,
+                    string text => !string.IsNullOrWhiteSpace(text),
+                    string[] values => values.Length > 0,
+                    uint number => number > 0,
+                    double number => !double.IsNaN(number),
+                    _ => true
+                };
+                if (hasValue)
+                {
+                    property.SetValue(upgrade.Tag, value);
+                }
+            }
+
+            upgrade.Save();
+        }
+    }
+
+    private static readonly System.Reflection.PropertyInfo[] LibraryTagProperties = typeof(TagLib.Tag)
+        .GetProperties()
+        .Where(p => p.CanRead && p.CanWrite && p.Name != nameof(TagLib.Tag.Pictures)
+            && !p.IsDefined(typeof(ObsoleteAttribute), inherit: true))
+        .ToArray();
 
     /// <summary>
     /// Moves the file to the path, or to a numbered variant when another track already took it.
@@ -1517,19 +1638,15 @@ public abstract partial class BaseDownloadService : IDownloadService, IDisposabl
             if (!string.IsNullOrEmpty(song.ReleaseType))
                 tagFile.Tag.MusicBrainzReleaseType = song.ReleaseType;
 
+            if (!string.IsNullOrWhiteSpace(song.Isrc))
+                tagFile.Tag.ISRC = song.Isrc;
+
             if (recordingId != null)
                 tagFile.Tag.MusicBrainzTrackId = recordingId;
             if (releaseId != null)
                 tagFile.Tag.MusicBrainzReleaseId = releaseId;
 
             NativeMetadataTags.Write(tagFile, song);
-
-            var comments = new List<string>();
-            if (!string.IsNullOrEmpty(song.Isrc))
-                comments.Add($"ISRC: {song.Isrc}");
-
-            if (comments.Count > 0)
-                tagFile.Tag.Comment = string.Join(" | ", comments);
 
             // Download and embed cover art
             var coverUrl = song.CoverArtUrlLarge ?? song.CoverArtUrl;

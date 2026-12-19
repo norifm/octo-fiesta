@@ -157,7 +157,8 @@ public partial class SubsonicController
     /// </summary>
     private async Task<IActionResult?> ForkGetArtistResponseAsync(string format, Artist artist, List<Album> albums, Dictionary<string, string> parameters)
     {
-        var ownedAlbums = await GetLocalArtistAlbumJsonAsync(artist.Name, parameters);
+        var (ownedAlbums, starred) = await GetLocalArtistAlbumJsonAsync(artist.Name, parameters);
+        artist.Starred = starred;
         var ownedTitles = ownedAlbums
             .Select(a => StringNormalizer.CreateComparisonKey(a.GetProperty("name").GetString()))
             .ToHashSet();
@@ -169,13 +170,13 @@ public partial class SubsonicController
 
     /// <summary>
     /// The albums the library owns for an artist, matched by name, as the backing Subsonic server
-    /// sent them. Empty when it knows no artist under that name.
+    /// sent them, and when the library artist is starred. Empty when it knows no artist under that name.
     /// </summary>
-    private async Task<List<JsonElement>> GetLocalArtistAlbumJsonAsync(string artistName, Dictionary<string, string> parameters)
+    private async Task<(List<JsonElement> Albums, string? Starred)> GetLocalArtistAlbumJsonAsync(string artistName, Dictionary<string, string> parameters)
     {
         if (string.IsNullOrWhiteSpace(artistName) || await FindLocalArtistIdAsync(artistName, parameters) is not { Length: > 0 } localArtistId)
         {
-            return [];
+            return ([], null);
         }
 
         var artistParameters = BuildJsonRelayParameters(parameters);
@@ -183,7 +184,7 @@ public partial class SubsonicController
         var result = await _proxyService.RelaySafeAsync("rest/getArtist", artistParameters);
         if (!result.Success || result.Body == null)
         {
-            return [];
+            return ([], null);
         }
 
         try
@@ -194,10 +195,11 @@ public partial class SubsonicController
                 artistElement.TryGetProperty("album", out var albumArray) &&
                 albumArray.ValueKind == JsonValueKind.Array)
             {
-                return albumArray.EnumerateArray()
+                var starred = artistElement.TryGetProperty("starred", out var starredElement) ? starredElement.GetString() : null;
+                return (albumArray.EnumerateArray()
                     .Where(a => !string.IsNullOrEmpty(StringProperty(a, "id")) && !string.IsNullOrEmpty(StringProperty(a, "name")))
                     .Select(a => a.Clone())
-                    .ToList();
+                    .ToList(), starred);
             }
         }
         catch (JsonException ex)
@@ -205,7 +207,7 @@ public partial class SubsonicController
             _logger.LogDebug(ex, "Could not parse local albums of artist {ArtistName}", artistName);
         }
 
-        return [];
+        return ([], null);
     }
 
     private static string? StringProperty(JsonElement element, string name)
