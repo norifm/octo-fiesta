@@ -6,6 +6,7 @@ using octo_fiesta.Services.Tidal;
 using octo_fiesta.Services.Yandex;
 using octo_fiesta.Services.AppleMusic;
 using octo_fiesta.Services.YouTubeMusic;
+using octo_fiesta.Services.Bridge;
 using octo_fiesta.Services.Local;
 using octo_fiesta.Services.Lyrics;
 using octo_fiesta.Services.Validation;
@@ -52,6 +53,8 @@ builder.Services.Configure<AppleMusicSettings>(
     builder.Configuration.GetSection("AppleMusic"));
 builder.Services.Configure<LyricsSettings>(
     builder.Configuration.GetSection("Lyrics"));
+builder.Services.Configure<BridgeSettings>(
+    builder.Configuration.GetSection("Bridge"));
 
 DownloadPathResolver.EnsureRootsExist(builder.Configuration);
 
@@ -179,6 +182,17 @@ else if (musicService == MusicService.YouTubeMusic)
     builder.Services.AddSingleton<IMusicMetadataService, YouTubeMusicMetadataService>();
     builder.Services.AddSingleton<IDownloadService, YouTubeMusicDownloadService>();
 }
+else if (musicService == MusicService.Bridge)
+{
+    if (enableExternalPlaylists)
+    {
+        builder.Services.AddSingleton<PlaylistSyncService>();
+    }
+    builder.Services.AddSingleton<BridgeClient>();
+    builder.Services.AddSingleton<IMusicMetadataService, BridgeMetadataService>();
+    builder.Services.AddSingleton<IDownloadService, BridgeDownloadService>();
+    builder.Services.AddSingleton<IStartupValidator, BridgeStartupValidator>();
+}
 else
 {
     // If playlists enabled, register Qobuz FIRST (secondary provider)
@@ -229,6 +243,7 @@ builder.Services.AddHttpClient(TidalHttpClientConfiguration.HifiApiClientName, T
 builder.Services.AddHttpClient("Yandex", YandexHttpClientConfiguration.ConfigureClient);
 builder.Services.AddHttpClient(AlacarteClient.HttpClientName, AlacarteClient.ConfigureClient);
 builder.Services.AddHttpClient(YouTubeMusicClient.HttpClientName, YouTubeMusicClient.ConfigureClient);
+builder.Services.AddHttpClient(BridgeClient.HttpClientName, BridgeClient.ConfigureClient);
 
 // Register orchestrator as hosted service
 builder.Services.AddHostedService<StartupValidationOrchestrator>();

@@ -150,7 +150,12 @@ public enum MusicService
     YouTubeMusic,
 
     /// <summary>GD Studio aggregator.</summary>
-    GDStudio
+    GDStudio,
+
+    /// <summary>
+    /// Any self-hosted catalog that serves the Bridge API (docs/bridge-provider.md)
+    /// </summary>
+    Bridge
 }
 
 public partial class SubsonicSettings

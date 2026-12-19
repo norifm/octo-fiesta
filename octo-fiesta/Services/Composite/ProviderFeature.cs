@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using octo_fiesta.Models.Settings;
 using octo_fiesta.Services.AppleMusic;
+using octo_fiesta.Services.Bridge;
 using octo_fiesta.Services.Common;
 using octo_fiesta.Services.Deezer;
 using octo_fiesta.Services.GDStudio;
@@ -86,6 +87,10 @@ public static class ProviderFeature
                     break;
                 case MusicService.YouTubeMusic: services.AddSingleton<YouTubeMusicClient>(); break;
                 case MusicService.AppleMusic: services.AddSingleton<AlacarteClient>(); break;
+                case MusicService.Bridge:
+                    services.AddSingleton<BridgeClient>();
+                    services.AddSingleton<IStartupValidator, BridgeStartupValidator>();
+                    break;
                 case MusicService.GDStudio:
                     services.AddOptions<GDStudioSettings>().Validate(s =>
                         s.Sources.Length > 0 && s.TimeoutSeconds > 0 && s.TimeoutSeconds <= 120
@@ -133,6 +138,7 @@ public static class ProviderFeature
             MusicService.Tidal when !Has("Tidal:HifiApiUrl") && !Has("Tidal:AccessToken") && !Has("Tidal:RefreshToken")
                 && !File.Exists(config["Tidal:TokenStore"] ?? "./tidal-tokens.json") => "no Tidal tokens configured",
             MusicService.AppleMusic when !IsAlacarteConfigured(config) => "alacarte credentials are not set",
+            MusicService.Bridge when !Has("Bridge:Url") => "Bridge__Url is not set",
             _ => null
         };
     }
@@ -151,6 +157,7 @@ public static class ProviderFeature
         MusicService.AppleMusic => ("applemusic", typeof(AppleMusicMetadataService), typeof(AppleMusicDownloadService)),
         MusicService.YouTubeMusic => ("youtubemusic", typeof(YouTubeMusicMetadataService), typeof(YouTubeMusicDownloadService)),
         MusicService.GDStudio => ("gdstudio", typeof(GDStudioMetadataService), typeof(GDStudioDownloadService)),
+        MusicService.Bridge => (BridgeMetadataService.ProviderName, typeof(BridgeMetadataService), typeof(BridgeDownloadService)),
         _ => throw new ArgumentOutOfRangeException(nameof(service))
     };
 

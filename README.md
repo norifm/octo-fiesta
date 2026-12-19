@@ -56,7 +56,7 @@ This fork extends the upstream project with the following features and integrati
 
 Provider lists, GDStudio, optional bitrate replacement, optional provider labels, and renaming a provider are documented in [Fork provider features](docs/fork-providers.md).
 
-SquidWTF is gone upstream. A self-hosted hifi-api instance such as octo-ytmusic now runs through the Tidal provider: set `MUSIC_SERVICE=Tidal` and `TIDAL_HIFI_API_URL` to its address, and `PROVIDER_NAME_TIDAL="YouTube Music"` if it serves YouTube Music.
+SquidWTF is gone upstream. octo-ytmusic runs through the [Bridge provider](docs/bridge-provider.md) (`MUSIC_SERVICE=Bridge`, `BRIDGE_URL`), or as a self-hosted hifi-api instance through the Tidal provider: set `MUSIC_SERVICE=Tidal` and `TIDAL_HIFI_API_URL` to its address, and `PROVIDER_NAME_TIDAL="YouTube Music"` if it serves YouTube Music.
 
 The fork also includes automated upstream synchronisation/build workflows and expanded regression coverage.
 
@@ -72,6 +72,7 @@ How the fork stays in sync with upstream, and where its code hooks into upstream
 | [Yandex Music](https://music.yandex.ru) | Yes | FLAC 16-bit | Yes |
 | [Apple Music](https://music.apple.com/) | Yes | ALAC 24-bit/192kHz | Yes |
 | [YouTube Music](https://music.youtube.com/) (default) | No | AAC 128 kbps | Yes |
+| Bridge (any self-hosted catalog, e.g. [octo-ytmusic](https://github.com/norifm/octo-ytmusic)) | Depends on the bridge | As the bridge serves it | Yes |
 
 See the [Supported Music Providers](https://github.com/V1ck3s/octo-fiesta/wiki/Supported-Music-Providers) wiki page for detailed information.
 
@@ -140,6 +141,7 @@ Full documentation is available in the [Wiki](https://github.com/V1ck3s/octo-fie
 - [Supported Music Providers](https://github.com/V1ck3s/octo-fiesta/wiki/Supported-Music-Providers)
 - [Playlists](https://github.com/V1ck3s/octo-fiesta/wiki/Playlists)
 - [API Endpoints](https://github.com/V1ck3s/octo-fiesta/wiki/API-Endpoints)
+- [Bridge provider](docs/bridge-provider.md): plug a self-hosted catalog in through a small HTTP API
 - [Development & Contributing](https://github.com/V1ck3s/octo-fiesta/wiki/Development-and-Contributing)
 
 > **Need help?** Please check the [Wiki](https://github.com/V1ck3s/octo-fiesta/wiki) before opening an issue.

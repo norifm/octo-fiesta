@@ -5,6 +5,7 @@ using Moq;
 using octo_fiesta.Models.Settings;
 using octo_fiesta.Services;
 using octo_fiesta.Services.AppleMusic;
+using octo_fiesta.Services.Bridge;
 using octo_fiesta.Services.Composite;
 using octo_fiesta.Services.Common;
 using octo_fiesta.Services.Local;
@@ -116,5 +117,33 @@ public class ProviderFeatureTests
         var config = Config(("GDStudio:Source", "apple"), ("GDSTUDIO_SOURCE", "netease"));
         ProviderFeature.NormalizeConfiguration(config);
         Assert.Equal("apple", config["GDStudio:Source"]);
+    }
+
+    [Fact]
+    public void Bridge_InAListOfProviders_IsSearchedAndChecked()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "octo-provider-" + Guid.NewGuid());
+        try
+        {
+            var config = Config(("Subsonic:MusicService", "Bridge"), ("Bridge:Url", "http://localhost:8095"),
+                ("Library:DownloadPath", root),
+                ("AppleMusic:AlacarteUrl", "http://localhost:7373"), ("AppleMusic:ApiToken", "test"));
+            var services = new ServiceCollection();
+            services.AddLogging(); services.AddHttpClient();
+            services.AddSingleton(config);
+            services.AddSingleton<ILocalLibraryService>(new Mock<ILocalLibraryService>().Object);
+            services.Configure<SubsonicSettings>(config.GetSection("Subsonic"));
+            services.Configure<BridgeSettings>(config.GetSection("Bridge"));
+            services.Configure<AppleMusicSettings>(config.GetSection("AppleMusic"));
+            ProviderFeature.Configure(services, config);
+            Assert.True(ProviderFeature.TryRegister(services, config));
+            using var sp = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
+            var metadata = Assert.IsType<CompositeMetadataService>(sp.GetRequiredService<IMusicMetadataService>());
+            Assert.Equal(["bridge", "applemusic"], metadata.Providers.Select(p => p.Key).ToArray());
+            var download = Assert.IsType<CompositeDownloadService>(sp.GetRequiredService<IDownloadService>());
+            Assert.Equal(["bridge", "applemusic"], download.Providers.Select(p => p.Key).ToArray());
+            Assert.Contains(sp.GetServices<octo_fiesta.Services.Validation.IStartupValidator>(), v => v is BridgeStartupValidator);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 }
