@@ -3,8 +3,8 @@ namespace octo_fiesta.Services.Common;
 /// <summary>
 /// Human-readable provider names for places that show the provider to users
 /// (e.g. the "🎵 Provider Curator" artist line of provider playlists).
-/// PROVIDER_NAME_&lt;PROVIDER&gt; renames one, e.g. PROVIDER_NAME_TIDAL="YouTube Music"
-/// for a hifi-api instance that serves YouTube Music.
+/// PROVIDER_NAME_&lt;PROVIDER&gt; renames one, e.g. PROVIDER_NAME_BRIDGE="YouTube Music"
+/// for a bridge that serves YouTube Music.
 /// </summary>
 public static class ProviderNames
 {

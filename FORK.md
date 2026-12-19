@@ -43,7 +43,6 @@ resolving a sync, and keep it current when a hook moves.
 | `SubSonicController.cs` | `ForkGetCoverArtAsync`, `MarkExternalAlbumDownloadStartedAsync` | badged covers, badge removed once the album downloads |
 | `SubSonicController.cs` | `IsSubsonicDataNotFound` in getLyricsBySongId | Feishin crashes on error 70 |
 | `BaseDownloadService.cs` | `ForkProbeUnmappedAsync`, `ForkTakeBitrateCandidate`, `ForkSaveDownloadAsync` (skipped for upstream's quality upgrade, `if (...) ...; else` before its `try`), `ForkRegisterProbedTrackAsync`, the upload id at registration | reuse files already on disk, bitrate upgrades, Navidrome upload API |
-| `TidalDownloadService.cs` | `ForkStatesDurationAsync` before the result | a hifi-api instance's YouTube songs stream while they download |
 | `PlaylistCurator.cs` | `ProviderNames.Renamed` arm in `SourceLabel` | `PROVIDER_NAME_<PROVIDER>` |
 | `SubsonicResponseBuilder.cs` | `ForkLabelledFormat`, `ForkStreamFormat` | optional provider label as the suffix |
 | `LocalLibraryService.cs`, `ILocalLibraryService.cs` | `partial` | mappings with the Navidrome id, metadata match |

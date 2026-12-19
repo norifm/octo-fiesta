@@ -31,7 +31,7 @@ services:
       - GDStudio__Proxy=${GDSTUDIO_PROXY:-}
       # Empty values retain Library__DownloadPath. Mount nonempty paths separately.
       - GDStudio__DownloadPath=${GDSTUDIO_DOWNLOAD_PATH:-}
-      - PROVIDER_NAME_TIDAL=${PROVIDER_NAME_TIDAL:-}
+      - PROVIDER_NAME_BRIDGE=${PROVIDER_NAME_BRIDGE:-}
       # ===== END NORIFM FORK SETTINGS =====
       - ASPNETCORE_ENVIRONMENT=Production
       # Internal listening port (must match the port in "ports" mapping above)

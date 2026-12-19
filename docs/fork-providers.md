@@ -24,7 +24,7 @@ Audio and metadata are staged under a unique temporary name before replacement. 
 
 ## Renaming a provider
 
-`PROVIDER_NAME_<PROVIDER>` changes the name shown for a provider, e.g. in the "🎵 Provider Curator" artist of its playlists. `PROVIDER_NAME_TIDAL="YouTube Music"` suits a hifi-api instance such as octo-ytmusic that serves YouTube Music through the Tidal provider. YouTube songs it serves state their own length, so they stream while they download.
+`PROVIDER_NAME_<PROVIDER>` changes the name shown for a provider, e.g. in the "🎵 Provider Curator" artist of its playlists. `PROVIDER_NAME_BRIDGE="YouTube Music"` suits a bridge such as octo-ytmusic that serves YouTube Music.
 
 ## GDStudio
 

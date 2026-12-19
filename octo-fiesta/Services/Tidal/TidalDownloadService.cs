@@ -14,7 +14,7 @@ namespace octo_fiesta.Services.Tidal;
 /// actually be streamed is decided by the account's subscription, so a refused quality walks
 /// down the tier ladder instead of failing outright.
 /// </summary>
-public partial class TidalDownloadService : BaseDownloadService
+public class TidalDownloadService : BaseDownloadService
 {
     private const string AlbumIdPrefix = "ext-tidal-album-";
 
@@ -101,7 +101,6 @@ public partial class TidalDownloadService : BaseDownloadService
 
         // A single file streams while it downloads (AES-CTR decryption keeps its size);
         // DASH segments have no total size and are patched afterwards, so they don't
-        if (mp4Duration != null && await ForkStatesDurationAsync(stream, cancellationToken)) mp4Duration = null; // fork
         return new DownloadResult(stream, extension, downloadedQuality, mp4Duration)
         {
             ContentLength = contentLength

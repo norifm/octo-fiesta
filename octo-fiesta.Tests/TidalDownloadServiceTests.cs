@@ -19,7 +19,7 @@ namespace octo_fiesta.Tests;
 /// playbackinfopostpaywall, the quality ladder walked when a tier is refused, and the
 /// decryption of the streams Tidal serves encrypted.
 /// </summary>
-public partial class TidalDownloadServiceTests : IDisposable
+public class TidalDownloadServiceTests : IDisposable
 {
     private readonly string _testDirectory;
     private readonly string _storePath;

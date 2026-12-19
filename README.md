@@ -56,7 +56,7 @@ This fork extends the upstream project with the following features and integrati
 
 Provider lists, GDStudio, optional bitrate replacement, optional provider labels, and renaming a provider are documented in [Fork provider features](docs/fork-providers.md).
 
-SquidWTF is gone upstream. octo-ytmusic runs through the [Bridge provider](docs/bridge-provider.md) (`MUSIC_SERVICE=Bridge`, `BRIDGE_URL`), or as a self-hosted hifi-api instance through the Tidal provider: set `MUSIC_SERVICE=Tidal` and `TIDAL_HIFI_API_URL` to its address, and `PROVIDER_NAME_TIDAL="YouTube Music"` if it serves YouTube Music.
+SquidWTF is gone upstream. octo-ytmusic runs through the [Bridge provider](docs/bridge-provider.md) (`MUSIC_SERVICE=Bridge`, `BRIDGE_URL`); set `PROVIDER_NAME_BRIDGE="YouTube Music"` to name it.
 
 The fork also includes automated upstream synchronisation/build workflows and expanded regression coverage.
 
