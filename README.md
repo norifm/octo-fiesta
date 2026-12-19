@@ -51,9 +51,14 @@ This fork extends the upstream project with the following features and integrati
 - **More robust Subsonic compatibility**: `reportPlayback` accepts both legacy `id` and OpenSubsonic `mediaId` values, external song IDs are resolved to local IDs when possible, and missing lyrics responses are normalised for clients that do not handle Subsonic error 70.
 - **Qobuz application credentials**: `QOBUZ_APP_ID` and `QOBUZ_APP_SECRET` can be supplied to avoid scraping Qobuz's web bundle for these values.
 
-Provider lists, GDStudio, per-provider download folders, optional bitrate replacement, and optional provider labels are documented in [Fork provider features](docs/fork-providers.md). Existing single-provider configurations and automatic alacarte integration continue to work.
+- **Apple Music next to your provider**: with an alacarte instance configured (`APPLE_MUSIC_ALACARTE_URL`, `APPLE_MUSIC_API_TOKEN`, `APPLE_MUSIC_ALACARTE_MUSIC_PATH`), Apple Music is searched next to `MUSIC_SERVICE` instead of replacing it.
+- **nori remote and jams**: a relay for nori's remote control and jam sessions, with the jam invite page at `/nori/jam`.
 
-The fork also includes automated upstream synchronisation/build workflows, expanded regression coverage, and a `scripts/library_rename_to_qobuz.py` migration helper for existing libraries.
+Provider lists, GDStudio, optional bitrate replacement, optional provider labels, and renaming a provider are documented in [Fork provider features](docs/fork-providers.md).
+
+SquidWTF is gone upstream. A self-hosted hifi-api instance such as octo-ytmusic now runs through the Tidal provider: set `MUSIC_SERVICE=Tidal` and `TIDAL_HIFI_API_URL` to its address, and `PROVIDER_NAME_TIDAL="YouTube Music"` if it serves YouTube Music.
+
+The fork also includes automated upstream synchronisation/build workflows and expanded regression coverage.
 
 How the fork stays in sync with upstream, and where its code hooks into upstream's, is in [FORK.md](FORK.md).
 

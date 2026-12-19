@@ -1,8 +1,8 @@
 # Fork provider features
 
-The provider lists, GDStudio integration, provider-specific folders, and bitrate replacement originated in [Derek Zhu’s](https://github.com/hereisderek) contributions in PRs [#22](https://github.com/norifm/octo-fiesta/pull/22), [#23](https://github.com/norifm/octo-fiesta/pull/23), [#24](https://github.com/norifm/octo-fiesta/pull/24), and [#25](https://github.com/norifm/octo-fiesta/pull/25). The consolidated implementation preserves his original commits.
+The provider lists, GDStudio integration, and bitrate replacement originated in [Derek Zhu’s](https://github.com/hereisderek) contributions in PRs [#22](https://github.com/norifm/octo-fiesta/pull/22), [#23](https://github.com/norifm/octo-fiesta/pull/23), [#24](https://github.com/norifm/octo-fiesta/pull/24), and [#25](https://github.com/norifm/octo-fiesta/pull/25). The consolidated implementation preserves his original commits.
 
-These features are optional. Existing single-provider `MUSIC_SERVICE` values, the default download folder, automatic Apple Music integration when alacarte is configured, playlist support, and `AUTO_UPGRADE_QUALITY` remain available. Settings below are added by the fork; upstream startup and controller behavior are preserved for existing configurations.
+These features are optional. Existing single-provider `MUSIC_SERVICE` values, the default download folder, automatic Apple Music integration when alacarte is configured, playlist support, and `AUTO_UPGRADE_QUALITY` remain available. Per-provider download folders (`AppleMusic__DownloadPath` and the others) are upstream's now; see `.env.example`. Settings below are added by the fork; upstream startup and controller behavior are preserved for existing configurations.
 
 ## Multiple providers
 
@@ -10,39 +10,21 @@ Set `MUSIC_SERVICE=Deezer,Qobuz,GDStudio` in Compose's `.env`, or `Subsonic__Mus
 
 Searches run in parallel and results are interleaved within the requested limit. IDs retain the provider, so lookups, covers, streams, downloads, and playlists route to the correct service. Failed or timed-out providers do not discard successful results from others. Provider calls have a 20-second composite timeout; the metadata interface cannot cancel work that has already started.
 
-When several providers are requested, providers without configured credentials are skipped with a startup warning. A list with no usable provider fails to start. A single provider retains its existing startup and validation behavior. Configured Apple Music is still added automatically; adding `AppleMusic` explicitly is optional. Existing Deezer/Qobuz secondary playlist registrations stay intact for single-provider configurations.
-
-## Per-provider folders
-
-A provider-specific path overrides `Library__DownloadPath` only for that provider. Empty overrides use the shared folder. For direct execution:
-
-```env
-AppleMusic__DownloadPath=/music/apple
-Qobuz__DownloadPath=/music/qobuz
-```
-
-The supplied Compose file maps `APPLE_MUSIC_DOWNLOAD_PATH`, `QOBUZ_DOWNLOAD_PATH`, `DEEZER_DOWNLOAD_PATH`, `TIDAL_DOWNLOAD_PATH`, `YANDEX_DOWNLOAD_PATH`, and `GDSTUDIO_DOWNLOAD_PATH` from `.env` into the corresponding container settings. An arbitrary `AppleMusic__DownloadPath` entry in Compose's `.env` is not automatically passed into a container.
-
-For example, set `APPLE_MUSIC_DOWNLOAD_PATH=/music/apple` and add a mount to the service:
-
-```yaml
-services:
-  octo-fiesta:
-    volumes:
-      - /srv/alacarte-music:/music/apple
-```
-
-alacarte and octo-fiesta must agree on the Apple Music path and see the same files. Navidrome must also index any provider-specific folders. These overrides do not create mounts or change the Navidrome upload API's library-root mapping.
+When several providers are requested, providers without configured credentials are skipped with a startup warning. A list with no usable provider fails to start. A single provider retains upstream's startup and validation behavior, unless alacarte is configured (`AppleMusic__AlacarteUrl` and `AppleMusic__ApiToken`): then Apple Music is added next to it as a second provider, through upstream's Apple Music provider. Adding `AppleMusic` explicitly is optional; `MUSIC_SERVICE=AppleMusic` alone is upstream's Apple Music setup. Every listed provider's answers are cached for `Subsonic__MetadataCacheMinutes`, as upstream does for one provider. Existing Deezer/Qobuz secondary playlist registrations stay intact for single-provider configurations.
 
 ## Bitrate replacement
 
 `ALLOW_BITRATE_UPGRADE=false` is the default (`Subsonic__AllowBitrateUpgrade` directly). With it enabled, existing downloaded/imported files can be compared against an incoming download. A higher lossy bitrate can replace a lower one, and lossless can replace lossy. Existing lossless or unreadable audio is kept. This option does not compare lossless bit depths or sample rates; `AUTO_UPGRADE_QUALITY` remains the existing provider-quality upgrade setting.
 
-Audio and metadata are staged under a unique temporary name before replacement. Cancellation or failure during staging preserves the original file. A container change, such as MP3 to FLAC, writes the new file before removing the old copy. A skipped download records the existing file's quality rather than the rejected download's quality. Downloads written by alacarte and downloads ingested through the Navidrome upload API continue to follow their own storage paths.
+Audio and metadata are staged under a unique temporary name before replacement. Cancellation or failure during staging preserves the original file. A container change, such as MP3 to FLAC, writes the new file before removing the old copy. A skipped download records the existing file's quality rather than the rejected download's quality. Downloads ingested through the Navidrome upload API follow their own storage path.
 
 ## Optional origin labels
 
 `SHOW_EXTERNAL_PROVIDER_IN_SUFFIX=false` is the default (`Subsonic__ShowExternalProviderInSuffix` directly), preserving the `Remote` suffix for undownloaded external songs. Enable it to display labels such as `AppleMusic` or `GDStudio-Apple`. Downloaded files retain their actual format; transcode decisions still use a real container name.
+
+## Renaming a provider
+
+`PROVIDER_NAME_<PROVIDER>` changes the name shown for a provider, e.g. in the "🎵 Provider Curator" artist of its playlists. `PROVIDER_NAME_TIDAL="YouTube Music"` suits a hifi-api instance such as octo-ytmusic that serves YouTube Music through the Tidal provider. YouTube songs it serves state their own length, so they stream while they download.
 
 ## GDStudio
 

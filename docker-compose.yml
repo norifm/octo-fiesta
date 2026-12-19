@@ -8,8 +8,9 @@ services:
     environment:
       # ===== NORIFM FORK SETTINGS (see .env.example and docs/fork-providers.md) =====
       # Kept in one block so upstream syncs merge cleanly.
-      # MUSIC_SERVICE also takes GDStudio and AppleMusic, and several services combined with ","
-      # (e.g. Deezer,Qobuz): searches are merged, and services without credentials are skipped.
+      # MUSIC_SERVICE also takes GDStudio, and several services combined with "," (e.g. Deezer,Qobuz):
+      # searches are merged, and services without credentials are skipped. A configured alacarte
+      # (APPLE_MUSIC_* below) adds Apple Music next to a single service.
       # Qobuz App ID / App Secret (optional): when BOTH are set, bundle.js scraping is skipped.
       - Qobuz__AppId=${QOBUZ_APP_ID:-}
       - Qobuz__AppSecret=${QOBUZ_APP_SECRET:-}
@@ -29,8 +30,8 @@ services:
       - GDStudio__Api=${GDSTUDIO_API:-https://music-api.gdstudio.xyz/api.php}
       - GDStudio__Proxy=${GDSTUDIO_PROXY:-}
       # Empty values retain Library__DownloadPath. Mount nonempty paths separately.
-      - AppleMusic__DownloadPath=${APPLE_MUSIC_DOWNLOAD_PATH:-}
       - GDStudio__DownloadPath=${GDSTUDIO_DOWNLOAD_PATH:-}
+      - PROVIDER_NAME_TIDAL=${PROVIDER_NAME_TIDAL:-}
       # ===== END NORIFM FORK SETTINGS =====
       - ASPNETCORE_ENVIRONMENT=Production
       # Internal listening port (must match the port in "ports" mapping above)
