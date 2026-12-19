@@ -40,7 +40,7 @@ public class SubsonicControllerSearchAlbumDedupTests
 
     private static Mock<IMusicMetadataService> Metadata(Album searchHit, params string[] externalTracks)
     {
-        var metadata = new Mock<IMusicMetadataService>();
+        var metadata = new Mock<IMusicMetadataService> { CallBase = true };
         metadata.Setup(x => x.SearchAllAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
             .ReturnsAsync(() => new SearchResult { Albums = new List<Album> { searchHit } });
         metadata.Setup(x => x.SearchPlaylistsAsync(It.IsAny<string>(), It.IsAny<int>()))

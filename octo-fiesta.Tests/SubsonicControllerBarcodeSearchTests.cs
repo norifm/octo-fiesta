@@ -114,7 +114,7 @@ public class SubsonicControllerBarcodeSearchTests
     [Fact]
     public async Task Search3_BarcodeQuery_ReturnsTheAlbumWithThatBarcode()
     {
-        var metadata = new Mock<IMusicMetadataService>();
+        var metadata = new Mock<IMusicMetadataService> { CallBase = true };
         metadata.Setup(x => x.GetAlbumByBarcodeAsync("888880127631")).ReturnsAsync(BarcodeAlbum);
         var controller = CreateController(new Mock<ILocalLibraryService>(), metadata,
             "?query=888880127631&f=json&albumCount=5", out _);
@@ -131,7 +131,7 @@ public class SubsonicControllerBarcodeSearchTests
     [Fact]
     public async Task Search3_UnresolvedBarcode_FallsBackToTextSearch()
     {
-        var metadata = new Mock<IMusicMetadataService>();
+        var metadata = new Mock<IMusicMetadataService> { CallBase = true };
         metadata.Setup(x => x.GetAlbumByBarcodeAsync(It.IsAny<string>())).ReturnsAsync((Album?)null);
         metadata.Setup(x => x.SearchAllAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
             .ReturnsAsync(new SearchResult());
@@ -146,7 +146,7 @@ public class SubsonicControllerBarcodeSearchTests
     [Fact]
     public async Task Search3_FailingBarcodeLookup_FallsBackToTextSearch()
     {
-        var metadata = new Mock<IMusicMetadataService>();
+        var metadata = new Mock<IMusicMetadataService> { CallBase = true };
         metadata.Setup(x => x.GetAlbumByBarcodeAsync(It.IsAny<string>())).ThrowsAsync(new JsonException("not json"));
         metadata.Setup(x => x.SearchAllAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
             .ReturnsAsync(new SearchResult());
@@ -162,7 +162,7 @@ public class SubsonicControllerBarcodeSearchTests
     [Fact]
     public async Task Search3_TextQuery_DoesNotLookUpBarcodes()
     {
-        var metadata = new Mock<IMusicMetadataService>();
+        var metadata = new Mock<IMusicMetadataService> { CallBase = true };
         metadata.Setup(x => x.SearchAllAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
             .ReturnsAsync(new SearchResult());
         var controller = CreateController(new Mock<ILocalLibraryService>(), metadata,

@@ -45,6 +45,12 @@ public sealed class CachedMetadataService : IMusicMetadataService
             r => r.Songs.Count + r.Albums.Count + r.Artists.Count > 0)
         ?? new SearchResult();
 
+    public async Task<SearchResult> SearchPageAsync(string query, SearchPage songs, SearchPage albums, SearchPage artists) =>
+        await GetAsync($"page|{songs.Limit}+{songs.Offset}|{albums.Limit}+{albums.Offset}|{artists.Limit}+{artists.Offset}|{query}",
+            () => Inner.SearchPageAsync(query, songs, albums, artists),
+            r => r.Songs.Count + r.Albums.Count + r.Artists.Count > 0)
+        ?? new SearchResult();
+
     public Task<Song?> GetSongAsync(string externalProvider, string externalId) =>
         GetAsync($"song|{externalProvider}|{externalId}", () => Inner.GetSongAsync(externalProvider, externalId));
 

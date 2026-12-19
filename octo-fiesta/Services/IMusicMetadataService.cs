@@ -34,6 +34,27 @@ public interface IMusicMetadataService
     /// Combined search (songs, albums, artists)
     /// </summary>
     Task<SearchResult> SearchAllAsync(string query, int songLimit = 20, int albumLimit = 20, int artistLimit = 20);
+
+    /// <summary>
+    /// One page of a combined search, each kind from its own offset. A provider that can page
+    /// overrides this; the default answers <see cref="SearchAllAsync"/> for the kinds at offset 0 and
+    /// nothing past it, so a client paging through the results stops instead of seeing the first
+    /// page again.
+    /// </summary>
+    async Task<SearchResult> SearchPageAsync(string query, SearchPage songs, SearchPage albums, SearchPage artists)
+    {
+        static int FirstPageOnly(SearchPage page) => page.Offset > 0 ? 0 : page.Limit;
+        if (FirstPageOnly(songs) <= 0 && FirstPageOnly(albums) <= 0 && FirstPageOnly(artists) <= 0)
+        {
+            return new SearchResult();
+        }
+
+        var result = await SearchAllAsync(query, FirstPageOnly(songs), FirstPageOnly(albums), FirstPageOnly(artists));
+        if (songs.Offset > 0) result.Songs = new();
+        if (albums.Offset > 0) result.Albums = new();
+        if (artists.Offset > 0) result.Artists = new();
+        return result;
+    }
     
     /// <summary>
     /// Gets details of an external song

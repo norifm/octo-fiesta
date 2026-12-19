@@ -164,16 +164,18 @@ public partial class SubsonicController : ControllerBase
         }
 
         var subsonicTask = _proxyService.RelaySafeAsync("rest/search3", parameters);
-        var externalTask = _metadataService.SearchAllAsync(
+        var ac = int.TryParse(parameters.GetValueOrDefault("albumCount", "20"), out var albumCount) ? albumCount : 20;
+        var albumOffset = SearchOffset(parameters, "albumOffset");
+        var externalTask = _metadataService.SearchPageAsync(
             cleanQuery,
-            int.TryParse(parameters.GetValueOrDefault("songCount", "20"), out var sc) ? sc : 20,
-            int.TryParse(parameters.GetValueOrDefault("albumCount", "20"), out var ac) ? ac : 20,
-            int.TryParse(parameters.GetValueOrDefault("artistCount", "20"), out var arc) ? arc : 20
+            new SearchPage(int.TryParse(parameters.GetValueOrDefault("songCount", "20"), out var sc) ? sc : 20, SearchOffset(parameters, "songOffset")),
+            new SearchPage(ac, albumOffset),
+            new SearchPage(int.TryParse(parameters.GetValueOrDefault("artistCount", "20"), out var arc) ? arc : 20, SearchOffset(parameters, "artistOffset"))
         );
         
         // Playlists are merged into the album section (search3 has no playlist field),
-        // so the limit is capped low to avoid masking real albums.
-        Task<List<ExternalPlaylist>> playlistTask = _subsonicSettings.EnableExternalPlaylists
+        // so the limit is capped low to avoid masking real albums, and they come with the first page only.
+        Task<List<ExternalPlaylist>> playlistTask = _subsonicSettings.EnableExternalPlaylists && albumOffset == 0
             ? _metadataService.SearchPlaylistsAsync(cleanQuery, Math.Min(ac, 5))
             : Task.FromResult(new List<ExternalPlaylist>());
 
@@ -184,9 +186,16 @@ public partial class SubsonicController : ControllerBase
         // A provider that pads playlist search rather than returning nothing puts
         // unrelated entries in the album section. Keep only what answers the query.
         var playlistResult = PlaylistRelevanceFilter.Apply(cleanQuery, await playlistTask);
+        externalResult = await ForkDropShownOnEarlierPagesAsync(externalResult, parameters); // fork
 
         return await MergeSearchResultsAsync(subsonicResult, externalResult, playlistResult, format, parameters, await GetSearchMappingsAsync()); // fork: drops songs already downloaded
     }
+
+    /// <summary>
+    /// A search3 offset; a missing, malformed or negative one is the first page.
+    /// </summary>
+    private static int SearchOffset(Dictionary<string, string> parameters, string name)
+        => int.TryParse(parameters.GetValueOrDefault(name, "0"), out var offset) && offset > 0 ? offset : 0;
 
     /// <summary>
     /// download is what some clients use to save a song for offline play. For an external

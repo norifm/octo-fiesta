@@ -77,7 +77,7 @@ public class PlaylistLinkSearchTests
     [Fact]
     public async Task Search3_PlaylistLink_ReturnsOnlyThatPlaylist()
     {
-        var metadata = new Mock<IMusicMetadataService>();
+        var metadata = new Mock<IMusicMetadataService> { CallBase = true };
         metadata.Setup(x => x.GetPlaylistByUrlAsync(It.IsAny<Uri>())).ReturnsAsync(new ExternalPlaylist
         {
             Id = "ext-deezer-playlist-908622995", Name = "En mode 60", Provider = "deezer", ExternalId = "908622995"
@@ -100,7 +100,7 @@ public class PlaylistLinkSearchTests
     [InlineData("ftp%3A%2F%2Fwww.deezer.com%2Fplaylist%2F1")]
     public async Task Search3_LinkNoProviderRecognizes_IsSearchedAsText(string query)
     {
-        var metadata = new Mock<IMusicMetadataService>();
+        var metadata = new Mock<IMusicMetadataService> { CallBase = true };
         metadata.Setup(x => x.SearchAllAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
             .ReturnsAsync(new SearchResult());
         var controller = SubsonicControllerBarcodeSearchTests.CreateController(new Mock<ILocalLibraryService>(), metadata,

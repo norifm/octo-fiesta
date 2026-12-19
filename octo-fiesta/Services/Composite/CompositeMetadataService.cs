@@ -87,6 +87,27 @@ public class CompositeMetadataService : IMusicMetadataService
         };
     }
 
+    /// <summary>
+    /// The merged list interleaves the providers, so a page of it is made from each provider's results
+    /// from the start up to the page's end; a provider that can page reads on as far as that asks.
+    /// </summary>
+    public async Task<SearchResult> SearchPageAsync(string query, SearchPage songs, SearchPage albums, SearchPage artists)
+    {
+        static SearchPage FromStart(SearchPage page) => new(page.Limit > 0 ? page.Offset + page.Limit : 0);
+        static List<T> Page<T>(List<List<T>> lists, SearchPage page)
+            => page.Limit > 0 ? Interleave(lists, page.Offset + page.Limit).Skip(page.Offset).ToList() : [];
+
+        var tasks = Providers.Select(p => Guard(p.Key,
+            () => p.Service.SearchPageAsync(query, FromStart(songs), FromStart(albums), FromStart(artists)), new SearchResult()));
+        var all = await Task.WhenAll(tasks);
+        return new SearchResult
+        {
+            Songs = Page(all.Select(r => r.Songs).ToList(), songs),
+            Albums = Page(all.Select(r => r.Albums).ToList(), albums),
+            Artists = Page(all.Select(r => r.Artists).ToList(), artists)
+        };
+    }
+
     private Task<T> Route<T>(string provider, Func<IMusicMetadataService, Task<T>> call, T fallback)
         => For(provider) is { } service ? Guard(provider, () => call(service), fallback) : Task.FromResult(fallback);
 

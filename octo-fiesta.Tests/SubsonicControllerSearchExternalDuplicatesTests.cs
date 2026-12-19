@@ -35,7 +35,7 @@ public class SubsonicControllerSearchExternalDuplicatesTests
 
     private static Mock<IMusicMetadataService> Metadata(List<Album> hits, Dictionary<string, string[]> tracklists)
     {
-        var metadata = new Mock<IMusicMetadataService>();
+        var metadata = new Mock<IMusicMetadataService> { CallBase = true };
         metadata.Setup(x => x.SearchAllAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
             .ReturnsAsync(() => new SearchResult { Albums = hits.ToList() });
         metadata.Setup(x => x.SearchPlaylistsAsync(It.IsAny<string>(), It.IsAny<int>()))

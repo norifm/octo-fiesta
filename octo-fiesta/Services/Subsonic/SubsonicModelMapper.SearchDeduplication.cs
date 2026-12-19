@@ -23,30 +23,7 @@ public partial class SubsonicModelMapper
         IReadOnlyDictionary<string, LocalSongMapping>? mappings,
         bool isJson)
     {
-        var localSongIds = new HashSet<string>(StringComparer.Ordinal);
-        var localSongKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var song in localSongs)
-        {
-            if (LocalField(song, "id") is { Length: > 0 } id)
-            {
-                localSongIds.Add(id);
-            }
-            var key = BuildSongKey(LocalField(song, "artist"), LocalField(song, "title"));
-            if (key != null)
-            {
-                localSongKeys.Add(key);
-            }
-        }
-
-        var localArtistKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var artist in localArtists)
-        {
-            var name = LocalField(artist, "name");
-            if (!string.IsNullOrEmpty(name))
-            {
-                localArtistKeys.Add(StringNormalizer.CreateArtistComparisonKey(name));
-            }
-        }
+        var (localSongIds, localSongKeys, localArtistKeys) = LocalKeys(localSongs, localArtists);
 
         // Artists are left out here: the fork matches them case-sensitively, which keeps
         // artists upstream's case-insensitive check would drop, so they are appended below.
@@ -81,6 +58,59 @@ public partial class SubsonicModelMapper
         }
 
         return merged;
+    }
+
+    /// <summary>
+    /// The external songs and artists of <paramref name="externalResult"/> without those the library's
+    /// <paramref name="localSongs"/> and <paramref name="localArtists"/> stand for, by the same rules as the
+    /// merge. Used against the library results of a search's earlier pages.
+    /// </summary>
+    public SearchResult DropExternalDuplicates(
+        SearchResult externalResult,
+        List<object> localSongs,
+        List<object> localArtists,
+        IReadOnlyDictionary<string, LocalSongMapping>? mappings)
+    {
+        var (localSongIds, localSongKeys, localArtistKeys) = LocalKeys(localSongs, localArtists);
+        return new SearchResult
+        {
+            Songs = externalResult.Songs.Where(s => !ShouldDropExternalSong(s, mappings, localSongIds, localSongKeys)).ToList(),
+            Albums = externalResult.Albums,
+            Artists = externalResult.Artists
+                .Where(a => !localArtistKeys.Contains(StringNormalizer.CreateArtistComparisonKey(a.Name)))
+                .ToList(),
+        };
+    }
+
+    private static (HashSet<string> SongIds, HashSet<string> SongKeys, HashSet<string> ArtistKeys) LocalKeys(
+        List<object> localSongs,
+        List<object> localArtists)
+    {
+        var localSongIds = new HashSet<string>(StringComparer.Ordinal);
+        var localSongKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var song in localSongs)
+        {
+            if (LocalField(song, "id") is { Length: > 0 } id)
+            {
+                localSongIds.Add(id);
+            }
+            var key = BuildSongKey(LocalField(song, "artist"), LocalField(song, "title"));
+            if (key != null)
+            {
+                localSongKeys.Add(key);
+            }
+        }
+
+        var localArtistKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var artist in localArtists)
+        {
+            var name = LocalField(artist, "name");
+            if (!string.IsNullOrEmpty(name))
+            {
+                localArtistKeys.Add(StringNormalizer.CreateArtistComparisonKey(name));
+            }
+        }
+        return (localSongIds, localSongKeys, localArtistKeys);
     }
 
     /// <summary>
