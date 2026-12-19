@@ -51,6 +51,15 @@ public static class PathHelper
     /// <returns>Full path for the track file.</returns>
     public static string BuildTrackPath(string downloadPath, Song song, string extension, string template, string? downloadedQuality)
     {
+        // fork: FOLDER_TEMPLATE unset in compose reaches here as an empty string
+        // (the env var still overrides SubsonicSettings' default), which collapses
+        // every download onto Unknown.flac and silently overwrites it. Fall back
+        // to the documented default template instead.
+        if (string.IsNullOrWhiteSpace(template))
+        {
+            template = "{artist}/{album}/{track} - {title}";
+        }
+
         var artistForPath = song.AlbumArtist ?? song.Artist;
 
         var segments = template.Split('/');
