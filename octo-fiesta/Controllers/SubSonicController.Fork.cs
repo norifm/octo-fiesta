@@ -260,4 +260,34 @@ public partial class SubsonicController
 
         return File(payload.Bytes, payload.ContentType);
     }
+
+    /// <summary>
+    /// True when one title is the other followed by an edition suffix, such as "Visions" and
+    /// "Visions (Deluxe Edition)". The suffix has to open on punctuation, so a longer title
+    /// that keeps naming things, like "The Best Of Dion &amp; The Belmonts", stays a distinct
+    /// album, and so does a title that merely contains the other, like "Starhand Visions".
+    /// </summary>
+    private static bool IsSameAlbumWithEditionSuffix(string? candidateTitle, string albumName)
+    {
+        var candidateKey = StringNormalizer.CreateComparisonKey(candidateTitle);
+        var albumKey = StringNormalizer.CreateComparisonKey(albumName);
+
+        if (candidateKey.Length == 0 || albumKey.Length == 0)
+        {
+            return false;
+        }
+
+        return HasEditionSuffix(candidateKey, albumKey) || HasEditionSuffix(albumKey, candidateKey);
+    }
+
+    private static bool HasEditionSuffix(string longer, string shorter)
+    {
+        if (!ExtendsAtWordBoundary(longer, shorter))
+        {
+            return false;
+        }
+
+        var suffix = longer[shorter.Length..].TrimStart();
+        return (suffix.StartsWith('(') || suffix.StartsWith('[') || suffix.StartsWith('-') || suffix.StartsWith(':')) && ExternalAlbumMatcher.IsEditionSuffix(suffix);
+    }
 }
