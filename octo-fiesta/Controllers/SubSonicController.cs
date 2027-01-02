@@ -116,10 +116,23 @@ public partial class SubsonicController : ControllerBase
             }
         }
 
+        // Provider searches only return the first page. Each category has its own
+        // offset, so a client can still ask for albums while paging through songs.
+        int ProviderLimit(string category)
+        {
+            if (int.TryParse(parameters.GetValueOrDefault(category + "Offset"), out var offset) && offset > 0)
+                return 0;
+            return int.TryParse(parameters.GetValueOrDefault(category + "Count"), out var count) ? Math.Max(0, count) : 20;
+        }
+
+        var songLimit = ProviderLimit("song");
+        var albumLimit = ProviderLimit("album");
+        var artistLimit = ProviderLimit("artist");
+
         // A barcode (UPC/EAN) query asks for the one album carrying it, e.g. a client
         // resolving a MusicBrainz release; a text search on the digits would only add noise.
         // When the provider can't resolve it, fall through to the regular search.
-        if (BarcodeHelper.IsBarcode(cleanQuery))
+        if (albumLimit > 0 && BarcodeHelper.IsBarcode(cleanQuery))
         {
             Album? barcodeAlbum = null;
             try
@@ -142,7 +155,7 @@ public partial class SubsonicController : ControllerBase
 
         // A pasted playlist link asks for that playlist alone, which a text search may never find.
         // A link the provider does not recognize falls through to the regular search.
-        if (_subsonicSettings.EnableExternalPlaylists
+        if (albumLimit > 0 && _subsonicSettings.EnableExternalPlaylists
             && Uri.TryCreate(cleanQuery, UriKind.Absolute, out var link)
             && (link.Scheme == Uri.UriSchemeHttps || link.Scheme == Uri.UriSchemeHttp))
         {
@@ -164,6 +177,7 @@ public partial class SubsonicController : ControllerBase
         }
 
         var subsonicTask = _proxyService.RelaySafeAsync("rest/search3", parameters);
+<<<<<<< HEAD
         var ac = int.TryParse(parameters.GetValueOrDefault("albumCount", "20"), out var albumCount) ? albumCount : 20;
         var albumOffset = SearchOffset(parameters, "albumOffset");
         var externalTask = _metadataService.SearchPageAsync(
@@ -177,12 +191,30 @@ public partial class SubsonicController : ControllerBase
         // so the limit is capped low to avoid masking real albums, and they come with the first page only.
         Task<List<ExternalPlaylist>> playlistTask = _subsonicSettings.EnableExternalPlaylists && albumOffset == 0
             ? _metadataService.SearchPlaylistsAsync(cleanQuery, Math.Min(ac, 5))
+=======
+        var externalTask = songLimit > 0 || albumLimit > 0 || artistLimit > 0
+            ? _metadataService.SearchAllAsync(cleanQuery, songLimit, albumLimit, artistLimit)
+            : Task.FromResult(new SearchResult());
+
+        // Playlists are merged into the album section (search3 has no playlist field),
+        // so the limit is capped low to avoid masking real albums.
+        Task<List<ExternalPlaylist>> playlistTask = albumLimit > 0 && _subsonicSettings.EnableExternalPlaylists
+            ? _metadataService.SearchPlaylistsAsync(cleanQuery, Math.Min(albumLimit, 5))
+>>>>>>> upstream/dev
             : Task.FromResult(new List<ExternalPlaylist>());
 
         await Task.WhenAll(subsonicTask, externalTask, playlistTask);
 
         var subsonicResult = await subsonicTask;
-        var externalResult = await externalTask;
+        // Combined provider searches may still include categories with a zero limit.
+        // Leave the cached response intact for other requests.
+        var found = await externalTask;
+        var externalResult = new SearchResult
+        {
+            Songs = songLimit > 0 ? found.Songs : [],
+            Albums = albumLimit > 0 ? found.Albums : [],
+            Artists = artistLimit > 0 ? found.Artists : []
+        };
         // A provider that pads playlist search rather than returning nothing puts
         // unrelated entries in the album section. Keep only what answers the query.
         var playlistResult = PlaylistRelevanceFilter.Apply(cleanQuery, await playlistTask);
@@ -529,8 +561,12 @@ public partial class SubsonicController : ControllerBase
 
             // The library can hold albums the provider does not list, and a client that
             // navigated here from an external track would otherwise never see them.
+<<<<<<< HEAD
             if (await ForkGetArtistResponseAsync(format, artist, albums, parameters) is { } forkArtist) return forkArtist;
             var (ownedAlbums, starred) = await GetLocalArtistAlbumsAsync(artist.Name, parameters);
+=======
+            var (ownedAlbums, starred) = await GetLocalArtistAlbumsAsync(artist.Name, parameters, format);
+>>>>>>> upstream/dev
             artist.Starred = starred;
             if (ownedAlbums.Count > 0)
             {
@@ -538,12 +574,11 @@ public partial class SubsonicController : ControllerBase
                     .Select(a => StringNormalizer.CreateComparisonKey(a.Title))
                     .ToHashSet();
 
-                albums = ownedAlbums
-                    .Concat(albums.Where(a => !ownedTitles.Contains(StringNormalizer.CreateComparisonKey(a.Title))))
-                    .ToList();
+                albums = albums.Where(a => !ownedTitles.Contains(StringNormalizer.CreateComparisonKey(a.Title))).ToList();
             }
 
-            return _responseBuilder.CreateArtistResponse(format, artist, albums);
+            return _responseBuilder.CreateArtistResponse(format, artist, albums,
+                ownedAlbums.Select(a => a.Data).ToList());
         }
 
         var navidromeResult = await _proxyService.RelaySafeAsync("rest/getArtist", parameters);
@@ -1175,13 +1210,16 @@ public partial class SubsonicController : ControllerBase
     private static int XmlAttributeInt(XElement element, string name)
         => int.TryParse(element.Attribute(name)?.Value, out var value) ? value : 0;
 
+    private readonly record struct OwnedAlbum(string Title, object Data);
+
     /// <summary>
     /// Returns the albums the library owns for an artist, matched by name, and when the user
     /// starred that artist. Empty when the backing Subsonic server knows no artist under that name.
     /// </summary>
-    private async Task<(List<Album> Albums, string? Starred)> GetLocalArtistAlbumsAsync(string artistName, Dictionary<string, string> parameters)
+    private async Task<(List<OwnedAlbum> Albums, string? Starred)> GetLocalArtistAlbumsAsync(
+        string artistName, Dictionary<string, string> parameters, string format)
     {
-        var albums = new List<Album>();
+        var albums = new List<OwnedAlbum>();
         string? starred = null;
 
         if (string.IsNullOrWhiteSpace(artistName))
@@ -1197,11 +1235,28 @@ public partial class SubsonicController : ControllerBase
 
         var artistParameters = BuildJsonRelayParameters(parameters);
         artistParameters["id"] = localArtistId;
+        // Keep the original album payload. Rebuilding it from the provider model loses
+        // library metadata such as release types, play counts and the cover art ID.
+        artistParameters["f"] = format == "json" ? "json" : "xml";
 
         var result = await _proxyService.RelaySafeAsync("rest/getArtist", artistParameters);
         if (!result.Success || result.Body == null)
         {
             return (albums, starred);
+        }
+
+        if (format != "json")
+        {
+            var artist = ParseNavidromeXmlElement(Encoding.UTF8.GetString(result.Body), "artist");
+            foreach (var album in ChildElements(artist, "album"))
+            {
+                if (album.Attribute("id")?.Value is { Length: > 0 } &&
+                    album.Attribute("name")?.Value is { Length: > 0 } title)
+                {
+                    albums.Add(new OwnedAlbum(title, _responseBuilder.ConvertSubsonicXmlElement(album, "album")));
+                }
+            }
+            return (albums, artist?.Attribute("starred")?.Value);
         }
 
         try
@@ -1221,10 +1276,10 @@ public partial class SubsonicController : ControllerBase
             {
                 foreach (var albumElement in albumArray.EnumerateArray())
                 {
-                    var album = ParseLocalAlbum(albumElement);
-                    if (album != null)
+                    if (albumElement.TryGetProperty("id", out var id) && !string.IsNullOrEmpty(id.GetString()) &&
+                        albumElement.TryGetProperty("name", out var name) && name.GetString() is { Length: > 0 } title)
                     {
-                        albums.Add(album);
+                        albums.Add(new OwnedAlbum(title, _responseBuilder.ConvertSubsonicJsonElement(albumElement, true)));
                     }
                 }
             }
@@ -1303,29 +1358,6 @@ public partial class SubsonicController : ControllerBase
             _logger.LogDebug(ex, "Could not parse local artist search for {ArtistName}", artistName);
             return null;
         }
-    }
-
-    private static Album? ParseLocalAlbum(JsonElement element)
-    {
-        var id = element.TryGetProperty("id", out var idElement) ? idElement.GetString() : null;
-        var name = element.TryGetProperty("name", out var nameElement) ? nameElement.GetString() : null;
-
-        if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(name))
-        {
-            return null;
-        }
-
-        return new Album
-        {
-            Id = id,
-            Title = name,
-            Artist = element.TryGetProperty("artist", out var artistElement) ? artistElement.GetString() ?? "" : "",
-            ArtistId = element.TryGetProperty("artistId", out var artistIdElement) ? artistIdElement.GetString() : null,
-            Year = element.TryGetProperty("year", out var yearElement) && yearElement.TryGetInt32(out var year) ? year : null,
-            SongCount = element.TryGetProperty("songCount", out var countElement) && countElement.TryGetInt32(out var count) ? count : null,
-            Genre = element.TryGetProperty("genre", out var genreElement) ? genreElement.GetString() : null,
-            IsLocal = true
-        };
     }
 
     /// <summary>
@@ -2432,12 +2464,24 @@ public partial class SubsonicController : ControllerBase
             
             if (result.StatusCode >= 400)
             {
+                if (result.StatusCode == StatusCodes.Status416RangeNotSatisfiable &&
+                    result.Headers.TryGetValue("Content-Range", out var range))
+                {
+                    Response.Headers.ContentRange = range;
+                }
                 return StatusCode(result.StatusCode);
             }
 
             foreach (var header in result.Headers)
             {
                 Response.Headers[header.Key] = header.Value;
+            }
+
+            // The upstream server already applied the range. Do not send the slice as a whole file.
+            if (result.StatusCode == StatusCodes.Status206PartialContent)
+            {
+                Response.StatusCode = result.StatusCode;
+                return File(result.Body, result.ContentType ?? "application/octet-stream");
             }
 
             var contentType = result.ContentType ?? "application/xml; charset=utf-8";
